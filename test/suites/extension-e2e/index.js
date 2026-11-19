@@ -14,3 +14,4 @@ import './diagram-source.test.ts';
 import './slidev.test.ts';
 import './workspace-file-switch.test.ts';
 import './openapi.test.ts';
+import './document-themes.test.ts';

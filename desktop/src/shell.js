@@ -325,8 +325,10 @@
     'quick-open':quick,
     'resource-folders': () => dialog('resource-folders-dialog'),
     'document-assets': () => { dialog('asset-dialog'); void api().loadAssets(); },
+    'document-theme': button => api().openDocumentThemes(button),
     export:() => {
-      const current = api().state().document; if (!current) return;
+      const state = api().state(), current = state.document;
+      if (!current || state.themePreview) return;
       document.getElementById('export-source').textContent = `${uiFilename(current)}${current.dirty ? ui(" · 包含未保存的编辑稿") : ''}`;
       if (current.slidev) format = 'pdf';
       syncExportChoices(current);
@@ -335,6 +337,10 @@
   };
   function syncExportChoices(current) {
     const slide = Boolean(current?.slidev);
+    const theme = document.getElementById('export-theme');
+    const themeId = current && !slide ? api().documentThemeId() : null;
+    theme.hidden = !themeId;
+    if (themeId) bindUi(theme, api().documentThemeMode() === 'system' ? '文档主题 · {0}（跟随系统）' : '文档主题 · {0}', api().themeLabel(themeId));
     document.querySelectorAll('[data-export-format]').forEach(item => {
       item.hidden = slide && item.dataset.exportFormat !== 'pdf';
       item.setAttribute('aria-pressed', String(item.dataset.exportFormat === format));
@@ -428,6 +434,7 @@
     if (!api().state().document?.readOnly && viewer.documentMode() === 'split' && app.dataset.mode !== visibleMode('split')) viewer.reflowReader(sync);
   });
   document.addEventListener('desktop:changed',()=>{
+    if (document.getElementById('export-dialog').open) syncExportChoices(api().state().document);
     if (readerContext && (!readerContextReady() || api().state().document !== readerContext.selected
         || !readerContext.element.isConnected)) closeMenu();
     if(!popover.hidden&&!popover.querySelector('[data-shell-menu="tabs"]').hidden){

@@ -1,4 +1,11 @@
 {
+  "document_theme_mode": { "message": "Themamodus" },
+  "document_theme_fixed": { "message": "Vast thema" },
+  "document_theme_system": { "message": "Systeem volgen" },
+  "document_theme_light": { "message": "Licht documentthema" },
+  "document_theme_dark": { "message": "Donker documentthema" },
+  "document_theme_apply": { "message": "Toepassen" },
+  "document_theme_preview": { "message": "Themavoorbeeld" },
   "about": {
     "message": "Over",
     "description": "Menu item for about"

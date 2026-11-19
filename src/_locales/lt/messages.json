@@ -1,4 +1,11 @@
 {
+  "document_theme_mode": { "message": "Temos režimas" },
+  "document_theme_fixed": { "message": "Fiksuota tema" },
+  "document_theme_system": { "message": "Pagal sistemos nustatymus" },
+  "document_theme_light": { "message": "Šviesi dokumento tema" },
+  "document_theme_dark": { "message": "Tamsi dokumento tema" },
+  "document_theme_apply": { "message": "Taikyti" },
+  "document_theme_preview": { "message": "Temos peržiūra" },
   "about": {
     "message": "Apie",
     "description": "Menu item for about"

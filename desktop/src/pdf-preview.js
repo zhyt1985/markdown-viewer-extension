@@ -9,11 +9,12 @@ window.createDesktopPdfPreview = (api, bindUi) => {
   const layout = () => slide ? undefined : {
     paper: byId('pdf-paper').value, orientation: byId('pdf-orientation').value, margin: margin.valueAsNumber,
   };
-  const identity = selected => selected && `${selected.documentId}:${selected.documentVersion}`;
+  const identity = selected => selected && `${selected.documentId}:${selected.documentVersion}:${api().documentThemeId() || ''}`;
   const valid = () => slide || margin.validity.valid;
   function controls() {
-    start.disabled = Boolean(running) || !valid() || !api().state().preview.current;
-    save.disabled = Boolean(running) || (enabled && (!valid() || !api().state().preview.current));
+    const state = api().state();
+    start.disabled = Boolean(running) || !valid() || !state.preview.current || state.themePreview;
+    save.disabled = Boolean(running) || state.themePreview || (enabled && (!valid() || !state.preview.current));
     previous.hidden = next.hidden = !result?.page;
     previous.disabled = Boolean(result?.paint) || !result?.page || result.page === 1;
     next.disabled = Boolean(result?.paint) || !result?.page || result.page === result.document.numPages;
@@ -77,6 +78,7 @@ window.createDesktopPdfPreview = (api, bindUi) => {
     try {
       const response = await window.desktop.exportDocument({
         format: 'pdf', documentId: selected.documentId, documentVersion: selected.documentVersion,
+        themeId: selected.slidev ? undefined : api().documentThemeId(),
         pdfOptions: layout(), previewRequest: job.requestId,
       });
       if (job.canceled || response.canceled) return;

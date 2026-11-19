@@ -613,6 +613,15 @@ label {
 
 /* Settings rows: keep short label + control on one line to save vertical space.
    Long helper notes (.settings-note) wrap to their own line below. */
+#document-theme-controls .document-theme-control:not([hidden]) {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  padding:7px 0;
+}
+#document-theme-controls select { width:55%; }
+.settings-row[hidden] { display:none; }
 .settings-row {
   display: flex;
   align-items: center;

@@ -10,7 +10,7 @@ import { chevronRight, chevronDown, folderClosed, folderOpen, folderPlus, search
 import { rewriteHtmlForPreview, type HtmlPreviewRewriteResult } from './html-preview-rewrite';
 import type { ViewerIframeDocumentSyncInput, ViewerSaveFileMessage } from '../../../src/integration/iframe-viewer-host';
 import { anchorDownloadFile } from '../../../src/utils/file-download';
-import themeManager from '../../../src/utils/theme-manager';
+import { documentThemeCandidates, documentThemeScheme, readDocumentThemePreferences, type DocumentThemePreferences } from '../../../src/utils/document-theme';
 import { createViewerIframeHostBridge } from '../../../src/integration/iframe-viewer-host';
 import type { ViewerIframeMessage } from '../../../src/integration/iframe-viewer-host';
 
@@ -1306,12 +1306,9 @@ async function sendToViewer(content: string, filename: string, codeView = false,
   void postHostUiToViewer();
 }
 
-async function postHostUiToViewer(input: { themeId?: string } = {}): Promise<void> {
-  const { themeId } = input;
-  const targetThemeId = themeId ?? await themeManager.loadSelectedTheme();
+async function postHostUiToViewer(): Promise<void> {
   previewFrameBridge.syncHostUi({
     containerMode: 'browser',
-    themeId: targetThemeId,
   });
   syncWorkspaceHistoryUiToViewer();
 }
@@ -1838,13 +1835,17 @@ async function consumePendingWorkspaceOpen(): Promise<boolean> {
 // element during its navigation blank frame.
 async function syncDarkClassFromSelectedTheme(): Promise<void> {
   try {
-    const themeId = await themeManager.loadSelectedTheme();
-    await themeManager.initialize();
-    const isDark = themeManager.getThemeCategory(themeId) === 'dark';
+    const result = await webExtensionApi.storage.local.get(['markdownViewerSettings', 'selectedTheme']);
+    const preferences = readDocumentThemePreferences(result.markdownViewerSettings as Partial<DocumentThemePreferences>, result.selectedTheme);
+    const [themeId] = documentThemeCandidates(preferences, workspaceSystemTheme.matches);
+    const isDark = documentThemeScheme(themeId) === 'dark';
     document.documentElement.classList.toggle('dark', isDark);
     try { sessionStorage.setItem('mdv-dark', isDark ? '1' : '0'); } catch { /* storage disabled */ }
   } catch { /* keep default light */ }
 }
+
+const workspaceSystemTheme = matchMedia('(prefers-color-scheme: dark)');
+workspaceSystemTheme.addEventListener('change', () => { void syncDarkClassFromSelectedTheme(); });
 
 Localization.init().then(async () => {
   await syncDarkClassFromSelectedTheme();
@@ -1875,10 +1876,6 @@ Localization.init().then(async () => {
           .catch((error) => {
             console.error('[Workspace] Failed to update locale:', error);
           });
-      }
-
-      if (typeof nextSettings?.themeId === 'string' && nextSettings.themeId !== oldSettings?.themeId) {
-        void postHostUiToViewer({ themeId: nextSettings.themeId });
       }
 
       // Theme may have changed in the popup; re-sync dark class so the outer

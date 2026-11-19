@@ -12,6 +12,25 @@
       "doc": "Theme preset id (themes/presets/<id>.json). Exposed as `theme` in DEFAULT_RENDER_SETTINGS (CLI) and `theme` in the mobile settings service."
     },
     {
+      "key": "documentThemeMode",
+      "type": "enum",
+      "values": ["fixed", "system"],
+      "default": "fixed",
+      "doc": "Use a fixed document theme or select a preset according to the system color scheme."
+    },
+    {
+      "key": "lightThemeId",
+      "type": "string",
+      "default": "vscode",
+      "doc": "Light document preset used when following the system."
+    },
+    {
+      "key": "darkThemeId",
+      "type": "string",
+      "default": "vscode-dark",
+      "doc": "Dark document preset used when following the system."
+    },
+    {
       "key": "language",
       "type": "string",
       "default": "en",

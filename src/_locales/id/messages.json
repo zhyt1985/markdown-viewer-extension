@@ -1,4 +1,11 @@
 {
+  "document_theme_mode": { "message": "Mode tema" },
+  "document_theme_fixed": { "message": "Tema tetap" },
+  "document_theme_system": { "message": "Ikuti sistem" },
+  "document_theme_light": { "message": "Tema dokumen terang" },
+  "document_theme_dark": { "message": "Tema dokumen gelap" },
+  "document_theme_apply": { "message": "Terapkan" },
+  "document_theme_preview": { "message": "Pratinjau tema" },
   "about": {
     "message": "Tentang",
     "description": "Menu item for about"

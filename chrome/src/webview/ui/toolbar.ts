@@ -345,13 +345,21 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
 
   const exportMenu = createExportMenu({
     translate,
-    onExportDocx: () => exportDocxFromToolbar(),
-    onExportEpub: () => exportEpubFromToolbar(),
-    onExportHtml: () => exportHtmlFromToolbar(),
+    onExportDocx: () => withThemeExport(exportDocxFromToolbar),
+    onExportEpub: () => withThemeExport(exportEpubFromToolbar),
+    onExportHtml: () => withThemeExport(exportHtmlFromToolbar),
     onSaveFile: () => triggerSaveFile(),
-    onPrint: () => triggerPrint(),
+    onPrint: () => withThemeExport(triggerPrint),
+    getThemeLabel: options.themeLabel,
     getPrintDisabledTitle: () => isPrintAvailable() ? null : translate('toolbar_print_disabled_title'),
   });
+
+  async function withThemeExport(run: () => Promise<void>) {
+    const release = options.beginThemeExport?.();
+    if (release === null) return;
+    try { await run(); }
+    finally { release?.(); }
+  }
 
   function getScrollContainer(): HTMLElement | null {
     return document.getElementById('markdown-wrapper') as HTMLElement | null;
@@ -789,15 +797,15 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
         items: [
           ...(onExportBookDocx ? [{
             label: translate('book_export_docx'),
-            onSelect: () => runBookExport('docx'),
+            onSelect: () => withThemeExport(() => runBookExport('docx')),
           }] : []),
           ...(onExportBookEpub ? [{
             label: translate('book_export_epub'),
-            onSelect: () => runBookExport('epub'),
+            onSelect: () => withThemeExport(() => runBookExport('epub')),
           }] : []),
           ...(onExportBookPdf ? [{
             label: translate('book_export_pdf'),
-            onSelect: () => runBookExport('pdf'),
+            onSelect: () => withThemeExport(() => runBookExport('pdf')),
           }] : []),
         ],
       });
@@ -868,7 +876,7 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
         if (shouldSaveRawFile) {
           triggerSaveFile();
         } else {
-          void exportDocxFromToolbar();
+          void withThemeExport(exportDocxFromToolbar);
         }
         return;
       }
@@ -1062,6 +1070,11 @@ export function generateToolbarHTML(options: GenerateToolbarHTMLOptions): string
           </button>
         </div>
         <div class="toolbar-right">
+          ${options.enableDocumentTheme ? `<button id="document-theme-btn" class="toolbar-btn" title="${escapeHtml(translate('settings_theme_label'))}" aria-label="${escapeHtml(translate('settings_theme_label'))}" aria-haspopup="dialog" hidden>
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <circle cx="10" cy="10" r="6.5"/><path d="M10 3.5a6.5 6.5 0 0 1 0 13Z" fill="currentColor" stroke="none"/>
+            </svg>
+          </button>` : ''}
           ${enableRemarkMode ? `
           <div style="position:relative;display:inline-flex;">
           <button id="toggle-remark-btn" class="toolbar-btn" title="${remarkModeTitleAttr}" aria-label="${remarkModeTitleAttr}" aria-pressed="false">

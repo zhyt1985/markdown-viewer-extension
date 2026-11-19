@@ -1,13 +1,17 @@
 import type { PlatformAPI, DocumentService } from '../../src/types/platform';
 import type { RendererThemeConfig } from '../../src/types/render';
+import type { ColorScheme } from '../../src/types/theme';
 import { SettingsService } from '../../src/services/settings-service';
-import { normalizeSetting } from '../../src/types/settings';
+import { DEFAULT_SETTINGS, normalizeSetting } from '../../src/types/settings';
 import settingsSchema from '../../settings-schema.json';
+import themeRegistry from '../../src/themes/registry.json';
 import themeManager from '../../src/utils/theme-manager';
 import { renderMarkdownDocument, resetDocument } from '../../src/core/viewer/viewer-controller';
 import { getSourceViewContainer, renderSourceView } from '../../src/core/viewer/source-view';
 import type { RenderResult } from '../../src/types/render';
-import { loadAndApplyTheme } from '../../src/utils/theme-to-css';
+import { applyPreparedTheme, prepareTheme, type PreparedTheme } from '../../src/utils/theme-to-css';
+import { fetchJSON } from '../../src/utils/fetch-utils';
+import { documentThemeCandidates, documentThemeScheme, hasDocumentThemeChanged, readDocumentThemePreferences } from '../../src/utils/document-theme';
 import { buildPrintCss } from '../../src/ui/print-utils';
 import { LAYOUT_MAX_WIDTHS } from '../../src/ui/layout-presets';
 import { clearRenderDiagnostics, getRenderDiagnostics } from '../../src/core/render-diagnostics';
@@ -50,7 +54,8 @@ interface DocumentInput {
 }
 type HtmlBounds = { x: number; y: number; width: number; height: number };
 interface DesktopBridge {
-  appInfo(): Promise<{ systemLocale: string }>;
+  appInfo(): Promise<{ systemLocale: string; systemDark: boolean }>;
+  onSystemTheme(handler: (dark: boolean) => void): () => void;
   fullscreen(operation: 'slide-enter' | 'slide-exit'): Promise<void>;
   onFullscreen(handler: (active: boolean) => void): () => void;
   preferences(operation:'get'):Promise<{readingFont:ReadingFontPreferences; annotations:AnnotationPreferences}>;
@@ -83,6 +88,9 @@ let exportAssets: Awaited<ReturnType<typeof inspectDocumentAssets>> | null = nul
 let hasDocument = false;
 let exportSettings: Record<string, unknown> | null = null;
 let theme: RendererThemeConfig | null = null;
+let documentTheme: PreparedTheme | null = null;
+let usedThemeFallback = false;
+let systemDark = false;
 let download: Blob | null = null;
 const channel = location.hostname === 'viewer' ? new ServiceChannel(new ElectronTransport(window.desktop), { source: 'desktop', timeoutMs: 30000 }) : null;
 const hostStorage = channel ? new StorageService(channel) : null;
@@ -129,7 +137,9 @@ class DesktopSettings extends SettingsService {
         const rule = settingsSchema.settings.find(item => item.key === key && !item.cliOnly);
         if (!rule || normalizeSetting(key as SettingKey, value) !== value) throw Error(`Invalid setting: ${key}`);
       }
-      if (values.themeId && !(await themeManager.getAvailableThemes()).some(item => item.id === values.themeId)) {
+      if ((values.themeId !== undefined && !documentThemeScheme(values.themeId))
+          || (values.lightThemeId !== undefined && documentThemeScheme(values.lightThemeId) !== 'light')
+          || (values.darkThemeId !== undefined && documentThemeScheme(values.darkThemeId) !== 'dark')) {
         throw Error('Unsupported document theme');
       }
       const current = await this.getAll();
@@ -348,7 +358,18 @@ async function sizeDisplayDiagrams(container:HTMLElement,check:()=>void) {
     catch(error){image.src=original;displayOriginals.delete(image);URL.revokeObjectURL(url);displayImages.delete(url);check();}
   }
 }
-async function snapshotDom(selected: DocumentInput) {
+async function loadDocumentTheme(candidates: string[]): Promise<PreparedTheme> {
+  for (const id of candidates) {
+    try { return await prepareTheme(id); }
+    catch (error) {
+      if (id === DEFAULT_SETTINGS.themeId) throw error;
+      console.warn('Unable to load the selected document theme', error);
+    }
+  }
+  return prepareTheme(DEFAULT_SETTINGS.themeId);
+}
+
+async function snapshotDom(selected: DocumentInput, prepared?: PreparedTheme) {
   assetDocument = null;
   const tasks = new AsyncTaskManager((key, substitutions) => i18n.translate(key, substitutions) || key, { maxConcurrentTasks: 4 });
   previewTasks = tasks;
@@ -356,7 +377,7 @@ async function snapshotDom(selected: DocumentInput) {
   restoring = true;
   input = selected;
   hasDocument = true;
-  resetDocument(); clearRenderDiagnostics(); clearDiagramExports(); theme = null;
+  resetDocument(); clearRenderDiagnostics(); clearDiagramExports(); theme = null; documentTheme = null;
   const container = document.getElementById('markdown-content')!;
   const sourceView = getSourceViewContainer();
   const imageView = document.getElementById('image-file-view');
@@ -415,9 +436,15 @@ async function snapshotDom(selected: DocumentInput) {
     diagramPreview?.decorate();
     return;
   }
+  const preferences = prepared ? null : readDocumentThemePreferences(await settings.getAll());
+  const dark = preferences?.documentThemeMode === 'system' && systemDark;
+  const requestedTheme = preferences?.[preferences.documentThemeMode === 'system' ? (dark ? 'darkThemeId' : 'lightThemeId') : 'themeId'];
+  const resolvedTheme = prepared ?? await loadDocumentTheme(documentThemeCandidates(preferences!, dark));
+  check();
+  applyPreparedTheme(resolvedTheme);
+  documentTheme = resolvedTheme;
+  if (!prepared) usedThemeFallback = requestedTheme !== resolvedTheme.theme.id;
   if (selected.sourceLanguage && sourceView) {
-    await loadAndApplyTheme(await settings.get('themeId'));
-    check();
     showSource(selected.markdown, selected.sourceLanguage, sourceView);
     await document.fonts.ready;
     check();
@@ -428,7 +455,6 @@ async function snapshotDom(selected: DocumentInput) {
   }
   container.classList.add(`table-layout-${await settings.get('tableLayout')}`,
     `image-layout-${await settings.get('imageLayout')}`, `diagram-layout-${await settings.get('diagramLayout')}`);
-  await loadAndApplyTheme(await settings.get('themeId'));
   await i18n.setLocale(await settings.get('preferredLocale'));
   check();
   const result = await renderMarkdownDocument({
@@ -600,6 +626,31 @@ function reflowReader(change: () => void) {
     readingTop = reader.scrollTop;
   } else scrollReader(top);
 }
+
+async function previewDocumentTheme(selected: DocumentInput, prepared: PreparedTheme) {
+  // CSS covers prose, tables and syntax highlighting. Generated diagrams also
+  // receive the renderer palette and may contain colors baked into their SVG.
+  const content = document.getElementById('markdown-content')!;
+  if (!content.querySelector('.diagram-block, [data-plugin-rendered="true"]')) {
+    reflowReader(() => applyPreparedTheme(prepared));
+    documentTheme = prepared;
+    return;
+  }
+  const anchor = previewLine();
+  const top = readingPosition();
+  const previous = documentTheme;
+  try {
+    await snapshotDom(selected, prepared);
+    const diagnostics = getRenderDiagnostics();
+    if (diagnostics.length) throw Error(ui('渲染诊断：{0}', JSON.stringify(diagnostics)));
+  } catch (error) {
+    if (!previewTasks?.isAborted() && previous) await snapshotDom(selected, previous);
+    throw error;
+  } finally {
+    viewer.finishPreview(anchor, top);
+    document.dispatchEvent(new Event('desktop:rendered'));
+  }
+}
 const viewer = {
   tableContext,
   tableAction(table: HTMLTableElement, selected: DocumentInput, action: 'copy' | 'save') {
@@ -646,15 +697,37 @@ const viewer = {
     return {
       rules: settingsSchema.settings.filter(rule => !rule.cliOnly),
       themes: await themeManager.getAvailableThemes(),
+      themeCategories: themeRegistry.categories,
       values: await settings.getAll(),
     };
   },
-  saveSettings: (values: Partial<SettingTypes>) => settings.setMany(values),
+  async themeSwatches(schemes: string[]) {
+    const colors = await Promise.all([...new Set(schemes)].map(async id => {
+      try {
+        const palette = await fetchJSON(platform.resource.getURL(`themes/color-schemes/${id}.json`)) as ColorScheme;
+        return [id, { text: palette.text.primary, paper: palette.background.page ?? '#ffffff', accent: palette.accent.link }] as const;
+      } catch { return null; }
+    }));
+    return Object.fromEntries(colors.filter(entry => entry !== null));
+  },
+  async saveSettings(values: Partial<SettingTypes>) {
+    await settings.setMany(values);
+    if (values.themeId && documentTheme?.theme.id === values.themeId) usedThemeFallback = false;
+  },
   configureReadingFont,
   previewReadingFont:(font:ReadingFontPreferences)=>fontStyle('desktop-reading-sample',readingFontCSS(font,'#reader-font-sample','DocumdSample')),
   originalImageSource:(image:HTMLImageElement)=>displayOriginals.get(image)||image.src,
   summaryTree,
   snapshotDom,
+  prepareTheme,
+  loadDocumentTheme,
+  readDocumentThemePreferences,
+  resolveThemePreferences: documentThemeCandidates,
+  hasDocumentThemeChanged,
+  previewDocumentTheme,
+  documentTheme: () => documentTheme,
+  usedThemeFallback: () => usedThemeFallback,
+  isSystemDark: () => systemDark,
   cancelPreview(){previewTasks?.abort();if (!slideStatus) slideController?.abort();},
   sourceLine:previewLine,
   revealLine,
@@ -695,6 +768,8 @@ const viewer = {
   },
   clear() {
     assetDocument = null;
+    documentTheme = null;
+    usedThemeFallback = false;
     diagramPreview?.close();
     sourceEntries = [];
     clearTimeout(readingTimer); restoring = true; hasDocument = false;
@@ -718,7 +793,16 @@ const viewer = {
     clearDisplayImages();
   },
   async init() {
-    if (channel) i18n.systemLocale = (await window.desktop.appInfo()).systemLocale;
+    if (channel) {
+      const info = await window.desktop.appInfo();
+      i18n.systemLocale = info.systemLocale;
+      systemDark = info.systemDark;
+      window.desktop.onSystemTheme(dark => {
+        if (dark === systemDark) return;
+        systemDark = dark;
+        document.dispatchEvent(new Event('desktop:system-theme'));
+      });
+    }
     await i18n.setLocale(await settings.get('preferredLocale'));
     if(channel){
       await configureReadingFont((await window.desktop.preferences('get')).readingFont);

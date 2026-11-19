@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, protocol, session } = require('electron');
+const { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, nativeTheme, protocol, session } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID, createHash } = require('node:crypto');
@@ -26,6 +26,8 @@ const { resolveLink } = require('./local-navigation.cjs');
 const { pdfOptions } = require('./pdf-options.cjs');
 const manifest = require('./app-manifest.json');
 const readingFontDefaults = require('./reading-font-defaults.json');
+const { documentThemeCandidates, documentThemeScheme, readDocumentThemePreferences } = require('./document-theme.cjs');
+const pdfRenderSettings = require('./settings-schema.json').settings.filter(rule => rule.render || rule.key === 'preferredLocale');
 function validReadingFont(value) {
   return value&&typeof value==='object'&&!Array.isArray(value)
     &&Object.keys(value).length===5&&Object.keys(readingFontDefaults).every(key=>Object.hasOwn(value,key))
@@ -521,7 +523,13 @@ if(ownsInstance)app.whenReady().then(async () => {
   ipcMain.handle('desktop:recent-list', event => { assertSender(event); return navigation.list(); });
   const openWorkspaceRoots = () => workspaces.all().map(workspace => workspace.root);
   ipcMain.handle('desktop:recent-workspaces', event => { assertSender(event); return navigation.listWorkspaces(openWorkspaceRoots()); });
-  ipcMain.handle('desktop:app-info', event => { assertSender(event); return { ...manifest, version: app.getVersion(), systemLocale }; });
+  ipcMain.handle('desktop:app-info', event => {
+    assertSender(event);
+    return { ...manifest, version: app.getVersion(), systemLocale, systemDark: nativeTheme.shouldUseDarkColors };
+  });
+  nativeTheme.on('updated', () => {
+    if (window && !window.isDestroyed()) window.webContents.send('desktop:system-theme', nativeTheme.shouldUseDarkColors);
+  });
   ipcMain.handle('desktop:html-preview', (event, operation, payload) => {
     assertSender(event);
     if (!current?.html || payload?.documentId !== current.documentId || payload.documentVersion !== current.documentVersion) return;
@@ -1139,8 +1147,9 @@ if(ownsInstance)app.whenReady().then(async () => {
     assertSender(event);
     if (!current || opening || exportTask) throw new Error('Open a document and finish the current operation first');
     if (!canRenderDocument(current)) throw Error(ui("此文件以只读方式打开"));
-    const { format, documentId, documentVersion, previewRequest, previewId } = payload || {};
+    const { format, documentId, documentVersion, previewRequest, previewId, themeId } = payload || {};
     if (!['docx', 'pdf', 'html', 'png', 'assets'].includes(format)) throw new Error('Unsupported export format');
+    if (themeId !== undefined && !documentThemeScheme(themeId)) throw new Error('Unsupported document theme');
     if (current.slidev && format !== 'pdf') throw new Error('Slidev only supports static PDF export');
     if (documentId !== current.documentId || documentVersion !== current.documentVersion) throw new Error('Stale export request');
     const preview = previewRequest !== undefined;
@@ -1148,11 +1157,11 @@ if(ownsInstance)app.whenReady().then(async () => {
     if (preview && (typeof previewRequest !== 'string' || !/^[a-f0-9-]{36}$/.test(previewRequest) || previewId !== undefined)) throw Error('Invalid PDF preview request');
     if (current.slidev && payload.pdfOptions !== undefined) throw Error('Slidev uses its own paper size');
     const layout = format === 'pdf' && !current.slidev ? pdfOptions(payload.pdfOptions) : null;
-    let previewBytes;
+    let cachedPreview;
     if (previewId !== undefined) {
       if (!pdfPreview || pdfPreview.id !== previewId || pdfPreview.documentId !== documentId
         || pdfPreview.documentVersion !== documentVersion || pdfPreview.layout !== layout?.key) throw Error(ui('分页预览已失效，请重新生成。'));
-      previewBytes = pdfPreview.bytes;
+      cachedPreview = pdfPreview;
     }
     if (format === 'pdf') pdfPreview = null;
     const selection = payload.assets;
@@ -1174,6 +1183,13 @@ if(ownsInstance)app.whenReady().then(async () => {
     if(!task.snapshot.untitled)grants.set(grant, resourceGrant(task.snapshot));
     try {
       const settingsSnapshot = await stateStore.get(['markdownViewerSettings']);
+      const savedSettings = settingsSnapshot.markdownViewerSettings || {};
+      const resolvedTheme = themeId ?? documentThemeCandidates(readDocumentThemePreferences(savedSettings), nativeTheme.shouldUseDarkColors)[0];
+      const renderSettings = { ...savedSettings, themeId: resolvedTheme, documentThemeMode: 'fixed' };
+      settingsSnapshot.markdownViewerSettings = renderSettings;
+      const settingsKey = JSON.stringify(pdfRenderSettings.map(rule => renderSettings[rule.key] ?? rule.default));
+      if (cachedPreview && cachedPreview.settingsKey !== settingsKey) throw Error(ui('主题或排版已变化，请重新生成分页预览。'));
+      const previewBytes = cachedPreview?.bytes;
       const result = preview ? null : format === 'assets' ? await dialog.showOpenDialog(window, {
         title: ui('选择资产导出目录'), defaultPath: task.snapshot.directory || app.getPath('documents'), properties: ['openDirectory'],
       }).then(({ canceled, filePaths }) => ({ canceled, filePath: filePaths[0] })) : await dialog.showSaveDialog(window, {
@@ -1284,7 +1300,7 @@ if(ownsInstance)app.whenReady().then(async () => {
       if (preview) {
         if (task.failure) throw task.failure;
         if (bytes.length > PDF_PREVIEW_MAX_BYTES) throw Error(ui('分页预览超过 32 MiB；仍可直接导出 PDF。'));
-        pdfPreview = { id: task.id, documentId, documentVersion, layout: layout?.key, bytes };
+        pdfPreview = { id: task.id, documentId, documentVersion, layout: layout?.key, settingsKey, bytes };
         return { id: task.id, data: new Uint8Array(bytes) };
       }
       return await commitFile(bytes);

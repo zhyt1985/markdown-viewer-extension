@@ -51,6 +51,8 @@ export interface ToolbarManagerOptions {
    */
   getSaveTarget?: () => SaveFileTarget;
   docxExporter: DocxExporter;
+  beginThemeExport?: () => (() => void) | null;
+  themeLabel?: () => string;
   cancelScrollRestore: () => void;
   updateActiveTocItem: () => void;
   /** Called before zoom changes to lock scroll position */
@@ -83,6 +85,7 @@ export interface ToolbarManagerOptions {
  * Generate toolbar HTML options
  */
 export interface GenerateToolbarHTMLOptions {
+  enableDocumentTheme?: boolean;
   translate: TranslateFunction;
   escapeHtml: EscapeHtmlFunction;
   initialTocClass: string;

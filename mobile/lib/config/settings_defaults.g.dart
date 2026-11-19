@@ -8,6 +8,9 @@
 // Keys use the mobile storage names (dartKey) where they differ from the TS key.
 
 const kThemeDefault = 'default';
+const kDocumentThemeModeDefault = 'fixed';
+const kLightThemeIdDefault = 'vscode';
+const kDarkThemeIdDefault = 'vscode-dark';
 const kFrontmatterDisplayDefault = 'hide';
 const kTableLayoutDefault = 'center';
 const kImageLayoutDefault = 'center';

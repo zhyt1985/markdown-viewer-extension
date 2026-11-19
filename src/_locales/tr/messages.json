@@ -1,4 +1,11 @@
 {
+  "document_theme_mode": { "message": "Tema modu" },
+  "document_theme_fixed": { "message": "Sabit tema" },
+  "document_theme_system": { "message": "Sistemi izle" },
+  "document_theme_light": { "message": "Açık belge teması" },
+  "document_theme_dark": { "message": "Koyu belge teması" },
+  "document_theme_apply": { "message": "Uygula" },
+  "document_theme_preview": { "message": "Tema önizlemesi" },
   "about": {
     "message": "Hakkında",
     "description": "Menu item for about"

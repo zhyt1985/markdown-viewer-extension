@@ -7,6 +7,9 @@
 /** All available setting keys (excludes CLI-only entries). */
 export type SettingKey =
   | 'themeId'
+  | 'documentThemeMode'
+  | 'lightThemeId'
+  | 'darkThemeId'
   | 'frontmatterDisplay'
   | 'tableLayout'
   | 'imageLayout'
@@ -23,6 +26,12 @@ export type SettingKey =
 export interface SettingTypes {
   /** Theme preset id (themes/presets/<id>.json). Exposed as `theme` in DEFAULT_RENDER_SETTINGS (CLI) and `theme` in the mobile settings service. */
   themeId: string;
+  /** Use a fixed document theme or select a preset according to the system color scheme. */
+  documentThemeMode: 'fixed' | 'system';
+  /** Light document preset used when following the system. */
+  lightThemeId: string;
+  /** Dark document preset used when following the system. */
+  darkThemeId: string;
   /** Frontmatter display: hide | table | raw. */
   frontmatterDisplay: 'hide' | 'table' | 'raw';
   /** Table alignment. */
@@ -50,6 +59,9 @@ export interface SettingTypes {
 /** Default values for all shared settings. */
 export const DEFAULT_SETTINGS: SettingTypes = {
   themeId: 'default',
+  documentThemeMode: 'fixed',
+  lightThemeId: 'vscode',
+  darkThemeId: 'vscode-dark',
   frontmatterDisplay: 'hide',
   tableLayout: 'center',
   imageLayout: 'center',
@@ -104,6 +116,12 @@ export function normalizeSetting(
   switch (key) {
     case 'themeId':
       return (typeof raw === 'string') ? raw : 'default';
+    case 'documentThemeMode':
+      return (raw === 'fixed' || raw === 'system') ? raw : 'fixed';
+    case 'lightThemeId':
+      return (typeof raw === 'string') ? raw : 'vscode';
+    case 'darkThemeId':
+      return (typeof raw === 'string') ? raw : 'vscode-dark';
     case 'frontmatterDisplay':
       return (raw === 'hide' || raw === 'table' || raw === 'raw') ? raw : 'hide';
     case 'tableLayout':

@@ -12,6 +12,9 @@ import { printElement, BOOK_PRINT_CSS, PRINT_BLOCKED_BY_SANDBOX } from '../../..
 import Localization, { DEFAULT_SETTING_LOCALE } from '../../../src/utils/localization';
 import themeManager from '../../../src/utils/theme-manager';
 import { loadAndApplyTheme } from '../../../src/utils/theme-to-css';
+import { documentThemeCandidates, hasDocumentThemeChanged, readDocumentThemePreferences, type DocumentThemePreferences } from '../../../src/utils/document-theme';
+import { mountDocumentThemeControls } from '../../../src/ui/popup/document-theme-controls';
+import { saveBrowserDocumentThemes } from '../../../src/ui/popup/storage-helper';
 import { wrapFileContent } from '../../../src/utils/file-wrapper';
 import { buildCodeReadingRender } from '../../../src/utils/code-preview';
 import { isOpenapiFile } from '../../../src/utils/openapi';
@@ -165,6 +168,8 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
 
   const webExtensionApi = getWebExtensionApi();
   const isMobile = platform.platform === 'mobile';
+  const chromiumThemes = platform.platform === 'chrome';
+  const systemTheme = matchMedia('(prefers-color-scheme: dark)');
   const MIN_SIDEBAR_WIDTH = 160;
   const MAX_SIDEBAR_WIDTH = 560;
   let syncResizeHandlePosition: (() => void) | null = null;
@@ -338,6 +343,7 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
   let mountedViewerRoot: HTMLDivElement | null = null;
   let markdownViewerAdapter: ViewerKernel | null = null;
   let viewerAssembler: ViewerAssemblerRuntime | null = null;
+  let documentOpenRequest = 0;
   /**
    * Resolves when the assembler exists.
    *
@@ -354,6 +360,15 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
   });
   let lastScrollLine = 0;
   let currentThemeId: string | null = null;
+  let themePreferences = readDocumentThemePreferences();
+  let themeCommands = Promise.resolve();
+  let themeSwitches = 0;
+  let themeRequest = 0;
+  let themeDialog: HTMLDialogElement | null = null;
+  let themeExportUsers = 0;
+  let themeUpdatePending = false;
+  let savingTheme = false;
+  let themeCatalog: Awaited<ReturnType<typeof themeManager.getAvailableThemes>> | undefined;
   const logThenPermissionError = (scope: string, error: unknown, extra?: Record<string, unknown>): void => {
     const message = error instanceof Error ? error.message : String(error);
     const isThenPermission = message.includes('Permission denied to access property "then"');
@@ -452,6 +467,8 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
         sourceMode: resolvedMode === 'source',
       });
       toolbarManager?.setLayoutControlVisible(resolvedMode === 'rendered');
+      const themeButton = document.getElementById('document-theme-btn');
+      if (themeButton) themeButton.hidden = resolvedMode !== 'rendered' || !isSourceToggleSupportedForCurrentFile();
     } catch (error) {
       logThenPermissionError('presentation.toolbarState.failed', error, { resolvedMode });
     }
@@ -624,7 +641,7 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
           });
         },
         applyTheme: loadAndApplyTheme,
-        saveTheme: (id) => themeManager.saveSelectedTheme(id),
+        saveTheme: chromiumThemes ? undefined : (id) => themeManager.saveSelectedTheme(id),
       });
       markdownViewerAdapter.setDisplayMode(mapResolvedModeToDisplayMode(getCurrentResolvedMode()));
     }
@@ -1039,6 +1056,8 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
       };
     },
     docxExporter,
+    beginThemeExport: chromiumThemes ? beginThemeExport : undefined,
+    themeLabel: chromiumThemes ? currentThemeLabel : undefined,
     cancelScrollRestore: () => {
       // Scroll restoration is handled by markdown-viewer state.
     },
@@ -1194,7 +1213,11 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
     // button to show when its own state asked for one.
     enableSourceToggle: true,
     enableRemarkMode: true,
+    enableDocumentTheme: chromiumThemes,
   });
+  if (chromiumThemes) {
+    document.getElementById('document-theme-btn')?.addEventListener('click', () => { void openThemeDialog(); });
+  }
   if (!initialTocVisible) {
     document.body.classList.add('toc-hidden');
   }
@@ -1340,9 +1363,19 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
   // the selected theme is dark, because the preload style is removed and
   // opacity flipped to 1 while the theme CSS is still in flight.
   try {
-    currentThemeId = await themeManager.loadSelectedTheme();
-    // loadAndApplyTheme handles all theme logic including renderer config
-    await loadAndApplyTheme(currentThemeId);
+    if (chromiumThemes) {
+      const values = await platform.storage.get(['markdownViewerSettings', 'selectedTheme']);
+      themePreferences = readDocumentThemePreferences(values.markdownViewerSettings as Partial<DocumentThemePreferences>, values.selectedTheme);
+      for (const id of documentThemeCandidates(themePreferences, systemTheme.matches)) {
+        try { await loadAndApplyTheme(id); currentThemeId = id; break; }
+        catch (error) { logThenPermissionError('theme.initial.failed', error, { themeId: id }); }
+      }
+      void themeManager.getAvailableThemes().then(items => { themeCatalog ??= items; }).catch(() => {});
+      systemTheme.addEventListener('change', () => { void syncBrowserTheme(); });
+    } else {
+      currentThemeId = await themeManager.loadSelectedTheme();
+      await loadAndApplyTheme(currentThemeId);
+    }
   } catch (error) {
     // eslint-disable-next-line no-console
     console.error('Failed to load theme at init, using defaults:', error);
@@ -1459,19 +1492,13 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
     }
 
     try {
-      // The hand-off (the page's own raw text) is only the *initial* document.
-      // A real open can arrive while the viewer is still booting — the embed
-      // replays its stashed file and the workspace sends the one the user
-      // clicked — and the session may already have opened it. Rendering the
-      // hand-off then repaints the pane with the *older* content *after* the
-      // newest open had rendered: the toolbar showed the clicked file while the
-      // reading area showed the previous one (the workspace suite pinned it as
-      // "comes back to the viewer after an HTML preview").
-      const sessionHasDocument = viewerAssembler?.getSnapshot().document != null;
-      if (sessionHasDocument) {
+      // A workspace open can be waiting for saved file state while the viewer
+      // boots. Skip the hand-off even if that open has yet to reach the session.
+      const hasOpenRequest = documentOpenRequest > 0;
+      if (hasOpenRequest) {
         traceViewer('initial.skip', { bytes: liveRawContent.length });
       }
-      const renderPromise = sessionHasDocument
+      const renderPromise = hasOpenRequest
         ? Promise.resolve()
         : renderMarkdown(liveRawContent, savedScrollLine, pendingAnchor ?? undefined);
 
@@ -1613,6 +1640,12 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
   }
 
   async function renderMarkdown(content: string, savedScrollLine = 0, anchor?: string): Promise<void> {
+    const request = ++documentOpenRequest;
+    if (themeDialog?.open) {
+      themeDialog.close();
+      await syncBrowserTheme();
+      if (request !== documentOpenRequest) return;
+    }
     const restoreLine = typeof savedScrollLine === 'number' && Number.isFinite(savedScrollLine) && savedScrollLine > 0
       ? savedScrollLine
       : undefined;
@@ -1627,12 +1660,13 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
       throw error;
     }
 
+    const descriptor = buildViewerDocumentDescriptor(content);
+    const persistedState = toViewerPersistedState(await getFileState());
+    if (request !== documentOpenRequest) return;
+
     if (restoreLine !== undefined) {
       lastScrollLine = restoreLine;
     }
-
-    const descriptor = buildViewerDocumentDescriptor(content);
-    const persistedState = toViewerPersistedState(await getFileState());
     if (persistedState.tocVisible === undefined) {
       persistedState.tocVisible = resolveDefaultTocVisibility(descriptor.containerMode);
     }
@@ -1706,27 +1740,146 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
   /**
    * Handle theme change - use handleThemeSwitchFlow (same as VSCode/Mobile)
    */
-  async function handleSetTheme(themeId: string): Promise<void> {
-    // Skip if same theme
-    if (themeId === currentThemeId) {
-      return;
-    }
-
-    currentThemeId = themeId;
-
-    try {
-      if (viewerAssembler) {
-        await viewerAssembler.setTheme(themeId);
+  function queueBrowserTheme(ids: string[], strict = false): Promise<void> {
+    const revision = ++themeRequest;
+    themeSwitches++;
+    const update = themeCommands.then(async () => {
+      if (revision !== themeRequest) return;
+      for (const id of ids) {
+        if (id === currentThemeId) return;
+        try {
+          await viewerAssembler?.setTheme(id);
+          currentThemeId = id;
+          applyResolvedModePresentation(getCurrentResolvedMode());
+          return;
+        } catch (error) {
+          if (strict) throw error;
+          logThenPermissionError('theme.failed', error, { themeId: id });
+        }
       }
+    }).finally(() => { themeSwitches--; });
+    themeCommands = update.catch(() => {});
+    return update;
+  }
 
-      // Theme switch may recreate or rewrite code DOM; refresh line numbers in source/code view.
-      applyResolvedModePresentation(getCurrentResolvedMode());
-    } catch (error) {
-      logThenPermissionError('theme.failed', error, {
-        themeId,
-        hasAdapter: Boolean(markdownViewerAdapter),
-      });
+  function handleSetTheme(themeId: string): Promise<void> {
+    if (chromiumThemes && (themeDialog?.open || themeExportUsers)) {
+      themeUpdatePending = true;
+      return Promise.resolve();
     }
+    return queueBrowserTheme([themeId]);
+  }
+
+  function syncBrowserTheme(): Promise<void> {
+    if (themeDialog?.open || themeExportUsers) {
+      themeUpdatePending = true;
+      return Promise.resolve();
+    }
+    themeUpdatePending = false;
+    return queueBrowserTheme(documentThemeCandidates(themePreferences, systemTheme.matches));
+  }
+
+  function beginThemeExport(): (() => void) | null {
+    if (themeDialog?.open || themeSwitches) return null;
+    themeExportUsers++;
+    return () => {
+      themeExportUsers--;
+      if (!themeExportUsers && themeUpdatePending) void syncBrowserTheme();
+    };
+  }
+
+  function themeText(key: string) { return translate(key) || Localization.translate(key) || key; }
+  function currentThemeLabel() {
+    const item = themeCatalog?.find(theme => theme.id === currentThemeId);
+    const label = item ? (!Localization.getLocale().startsWith('zh') ? item.name_en || item.name : item.name) : (currentThemeId || '');
+    if (!label) return currentThemeId || '';
+    return themePreferences.documentThemeMode === 'system' ? label + ' · ' + themeText('document_theme_system') : label;
+  }
+
+  async function openThemeDialog() {
+    if (themeDialog?.open || themeExportUsers || !currentThemeId || isCodeViewActive()) return;
+    const button = document.getElementById('document-theme-btn') as HTMLButtonElement;
+    button.disabled = true;
+    try { themeCatalog ??= await themeManager.getAvailableThemes(); }
+    catch (error) { logThenPermissionError('theme.catalog.failed', error); return; }
+    finally { button.disabled = false; }
+    if (!button.isConnected || button.hidden || isCodeViewActive() || themeExportUsers) return;
+    await themeCommands;
+    if (themeDialog?.open || !button.isConnected || button.hidden || themeExportUsers) return;
+    const dialog = document.createElement('dialog');
+    dialog.id = 'browser-document-theme-dialog';
+    dialog.setAttribute('aria-label', themeText('settings_theme_label'));
+    const title = document.createElement('h2'), body = document.createElement('div');
+    const status = document.createElement('p'), actions = document.createElement('footer');
+    const previews = document.createElement('div');
+    previews.className = 'theme-pair-previews';
+    const apply = document.createElement('button'), cancel = document.createElement('button');
+    title.textContent = themeText('settings_theme_label');
+    status.textContent = currentThemeLabel();
+    status.setAttribute('role', 'status');
+    apply.textContent = translate('document_theme_apply');
+    apply.disabled = true;
+    cancel.textContent = themeText('cancel');
+    actions.append(cancel, apply);
+    dialog.append(title, body, previews, status, actions);
+    let revision = 0;
+    async function preview(values: DocumentThemePreferences, dark: boolean) {
+      const request = ++revision;
+      apply.disabled = true;
+      previews.hidden = values.documentThemeMode !== 'system';
+      const [id] = documentThemeCandidates(values, dark);
+      try {
+        await queueBrowserTheme([id], true);
+        if (dialog.open && request === revision) {
+          status.textContent = translate('document_theme_preview') + ' · ' + currentThemeLabel();
+          apply.disabled = !hasDocumentThemeChanged(themePreferences, values);
+        }
+      } catch {
+        if (dialog.open && request === revision) status.textContent = themeText('settings_save_failed');
+      }
+    }
+    const controls = mountDocumentThemeControls(body, themeCatalog, themeText, Localization.getLocale().startsWith('zh'), (values, key) => {
+      void preview(values, key === 'darkThemeId' || (key !== 'lightThemeId' && systemTheme.matches));
+    });
+    for (const [dark, label] of [[false, translate('document_theme_light')], [true, translate('document_theme_dark')]] as const) {
+      const button = document.createElement('button');
+      button.textContent = label;
+      button.onclick = () => { void preview(controls.getValues(), dark); };
+      previews.append(button);
+    }
+    controls.setValues(themePreferences);
+    previews.hidden = themePreferences.documentThemeMode !== 'system';
+    cancel.onclick = () => dialog.close();
+    dialog.addEventListener('cancel', event => { if (savingTheme) event.preventDefault(); });
+    dialog.addEventListener('close', () => {
+      themeDialog = null;
+      dialog.remove();
+      button.focus({ preventScroll: true });
+      void syncBrowserTheme();
+    });
+    apply.onclick = async () => {
+      const values = controls.getValues();
+      savingTheme = true;
+      apply.disabled = cancel.disabled = true;
+      body.querySelectorAll('select').forEach(select => { select.disabled = true; });
+      previews.querySelectorAll('button').forEach(button => { button.disabled = true; });
+      try {
+        await queueBrowserTheme(documentThemeCandidates(values, systemTheme.matches), true);
+        await saveBrowserDocumentThemes(values);
+        themePreferences = values;
+        dialog.close();
+      } catch {
+        status.textContent = themeText('settings_save_failed');
+      } finally {
+        savingTheme = false;
+        apply.disabled = cancel.disabled = false;
+        body.querySelectorAll('select').forEach(select => { select.disabled = false; });
+        previews.querySelectorAll('button').forEach(button => { button.disabled = false; });
+      }
+    };
+    themeDialog = dialog;
+    document.body.append(dialog);
+    dialog.showModal();
   }
 
   // Tracks the last locale whose UI text was applied in place, so the message
@@ -1794,7 +1947,7 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
         const value = payload?.value;
         
         if (key === 'themeId' && typeof value === 'string') {
-          void handleSetTheme(value);
+          if (!chromiumThemes) void handleSetTheme(value);
         } else if (key === 'swapPanelSide') {
           applyTocPanelSide(Boolean(value));
         } else if (key === 'firstLineIndent') {
@@ -1858,6 +2011,14 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
         const settings = changes.markdownViewerSettings.newValue as { preferredLocale?: string } | undefined;
         const nextLocale = settings?.preferredLocale || DEFAULT_SETTING_LOCALE;
         void applyUiLocale(nextLocale);
+        if (chromiumThemes) {
+          const next = readDocumentThemePreferences(settings as Partial<DocumentThemePreferences>, themePreferences.themeId);
+          if (hasDocumentThemeChanged(themePreferences, next)) {
+            themePreferences = next;
+            if (themeDialog?.open && !savingTheme) themeDialog.close();
+            void syncBrowserTheme();
+          }
+        }
       });
     }
   }
@@ -1902,7 +2063,13 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
         await viewerAssembler.requestTargetLine(targetLine);
       }
     }),
-    renderSlidev: (content) => renderSlidevContent(content),
+    renderSlidev: async (content) => {
+      if (themeDialog?.open) {
+        themeDialog.close();
+        await syncBrowserTheme();
+      }
+      return renderSlidevContent(content);
+    },
     setTheme: (themeId) => handleSetTheme(themeId),
     requestAnchor: async (anchor) => {
       if (!viewerAssembler) {
@@ -1926,15 +2093,19 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
       // DOCX / EPUB / HTML / PDF (print) / save raw file.
       const page = document.getElementById('markdown-page') as HTMLElement | null;
       const filename = exportOptions?.filename || getDocumentFilename();
-      await exportViewerDocument({
-        format,
-        markdown: liveRawContent,
-        filename,
-        title: exportOptions?.title || document.title || filename,
-        container: page,
-        renderer: pluginRenderer,
-        platform,
-      });
+      const release = chromiumThemes ? beginThemeExport() : undefined;
+      if (release === null) throw Error(themeText('document_theme_preview'));
+      try {
+        await exportViewerDocument({
+          format,
+          markdown: liveRawContent,
+          filename,
+          title: exportOptions?.title || document.title || filename,
+          container: page,
+          renderer: pluginRenderer,
+          platform,
+        });
+      } finally { release?.(); }
     },
   };
 

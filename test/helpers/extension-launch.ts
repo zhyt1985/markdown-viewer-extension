@@ -15,6 +15,8 @@
  * bare `--headless` as the *legacy* headless mode, which cannot load extensions,
  * so the flag is swapped for `--headless=new` (supported since Chrome 112).
  * `MV_EXT_HEADED=1` forces a visible window when debugging.
+ * `MV_EXT_LOAD_VIA_CDP=1` installs into the isolated test profile through the
+ * browser's Extensions domain, for branded builds that reject the CLI flag.
  */
 
 import fs from 'node:fs';
@@ -102,6 +104,27 @@ export async function launchExtensionContext(
   userDataDir: string,
   overrides: LaunchPersistentContextOptions = {},
 ): Promise<BrowserContext> {
+  if (process.env.MV_EXT_LOAD_VIA_CDP === '1') {
+    const executablePath = chromeExecutable();
+    if (!executablePath) throw Error('MV_EXT_LOAD_VIA_CDP requires MV_CHROME_EXECUTABLE');
+    const context = await chromium.launchPersistentContext(userDataDir, {
+      viewport: { width: 1440, height: 900 },
+      headless: process.env.MV_EXT_HEADED !== '1',
+      ...overrides,
+      executablePath,
+      ignoreDefaultArgs: ['--disable-extensions'],
+      args: ['--enable-unsafe-extension-debugging', '--allow-file-access-from-files', ...(overrides.args ?? [])],
+    });
+    try {
+      const session = await context.browser()!.newBrowserCDPSession();
+      await session.send('Extensions.loadUnpacked', { path: EXT_DIR });
+      await session.detach();
+      return context;
+    } catch (error) {
+      await context.close();
+      throw error;
+    }
+  }
   return chromium.launchPersistentContext(userDataDir, extensionLaunchOptions(overrides));
 }
 

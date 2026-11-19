@@ -47,6 +47,7 @@ await build({
     'text-codecs': path.join(here, 'src/text-codecs.cjs'), 'annotation-data': path.join(here, 'src/annotation-data.ts'),
     'desktop-locale': path.join(here, 'src/desktop-locale.ts'),
     'document-types': path.join(here, 'src/document-types.cjs'),
+    'document-theme': path.join(root, 'src/utils/document-theme.ts'),
   },
   outdir: output, outExtension: { '.js': '.cjs' }, bundle: true, platform: 'node', format: 'cjs', target: ['node22'], minify: true,
 });

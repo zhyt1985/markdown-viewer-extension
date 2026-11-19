@@ -26,6 +26,23 @@ let readerInteraction = 0;
 let externalDraining = false;
 let settingsDefinition = null;
 let settingsLoading = false;
+let themeSelection = null;
+let themeRender = Promise.resolve();
+let themePreferences;
+let themeUpdating = false;
+const isSystemDark = () => window.desktopViewer.isSystemDark();
+const themeMode = document.getElementById('document-theme-mode');
+const themeSlots = { light: document.getElementById('document-theme-light'), dark: document.getElementById('document-theme-dark') };
+const pairFields = { lightThemeId: 'light', darkThemeId: 'dark' };
+let themeSwatches;
+let themeSwatchesLoading;
+const themeDialog = document.getElementById('document-theme-dialog');
+const themeQuery = document.getElementById('document-theme-query');
+const themeList = document.getElementById('document-theme-list');
+const themeStatus = document.getElementById('document-theme-status');
+const themeApply = document.getElementById('document-theme-apply');
+const themeCancel = document.getElementById('document-theme-cancel');
+const recommendedThemes = ['default', 'technical', 'business', 'academic', 'heiti', 'garamond', 'midnight'];
 const openWarnings = [];
 let visits=[],visitIndex=-1;
 let book=null,bookEntries=[],bookLoadedId=null,bookEpoch=0,bookChosen=-1;
@@ -48,7 +65,7 @@ const exportButtons = ['docx', 'pdf', 'html', 'png'].map(id => document.getEleme
 let assetRows = [];
 let assetView = null;
 let assetMessage = '';
-const assetsCurrent = () => !opening && !booting && !previewRunning && !editorPending() && window.desktopViewer.assetsReady(editState);
+const assetsCurrent = () => !opening && !booting && !themeSelection && !themeUpdating && !previewRunning && !editorPending() && window.desktopViewer.assetsReady(editState);
 const folderList = document.getElementById('resource-folder-list');
 let listedFolders;
 function resourceFolderControls(busy) {
@@ -104,7 +121,9 @@ function controls() {
   for (const button of document.querySelectorAll('.tab-open')) button.disabled = busy && !openingPreview;
   for (const button of document.querySelectorAll('.tab-close, .tree-dir, .tree-file[data-supported="true"], .tree-page-button, .workspace-refresh, .workspace-close, .recent-open, .recent-workspace-open, .search-result')) button.disabled = busy;
   const slideExport = editState?.slidev && window.desktopViewer.slideStatus()?.issues === 0;
-  for (const button of exportButtons) button.disabled = busy || (!editable && !editState?.diagramType && !(slideExport && button.id === 'pdf')) || exporting || !request || editorPending() || editState?.documentVersion !== request?.documentVersion;
+  for (const button of exportButtons) button.disabled = busy || Boolean(themeSelection) || themeUpdating || (!editable && !editState?.diagramType && !(slideExport && button.id === 'pdf')) || exporting || !request || editorPending() || editState?.documentVersion !== request?.documentVersion;
+  const themeAvailable = !busy && !themeUpdating && editable && !editState.slidev && matchedPreview() && Boolean(window.desktopViewer.documentTheme());
+  for (const id of ['document-theme-open', 'document-theme-menu']) document.getElementById(id).disabled = !themeAvailable;
   document.getElementById('cancel-export').disabled = !exporting;
   document.getElementById('clear-recent').disabled = busy;
   document.getElementById('search-start').disabled = busy || workspaceViews.size === 0 || Boolean(searchId);
@@ -131,11 +150,11 @@ function cancelPreview() {
 }
 function schedulePreview(delay=450) {
   clearTimeout(previewTimer);
-  if (!livePreview || opening || booting || !editState || editState.readOnly || editor.composing || attemptedGeneration === previewGeneration) return;
+  if (!livePreview || opening || booting || themeSelection || themeUpdating || !editState || editState.readOnly || editor.composing || attemptedGeneration === previewGeneration) return;
   previewTimer = setTimeout(() => { void updatePreview(); },delay);
 }
 function updatePreview() {
-  if (opening || booting || !editState || previewRunning || editor.composing) return previewRun;
+  if (opening || booting || themeSelection || themeUpdating || !editState || previewRunning || editor.composing) return previewRun;
   const generation=previewGeneration;
   previewRunning=true; request=null; controls();
   previewRun=(async()=>{
@@ -163,12 +182,13 @@ function updatePreview() {
       scrollOwner='preview';scrollUntil=performance.now()+180;editor.revealLine(latestAnchor);
     }
     request=selected;
-    bindUi(status, "预览已更新 · 可以导出");
+    bindUi(status, window.desktopViewer.usedThemeFallback() ? '原文档主题不可用，已使用标准文档。' : '预览已更新 · 可以导出');
     document.dispatchEvent(new Event('desktop:rendered'));
   })().catch(error=>{
     if (!opening && generation===previewGeneration) { attemptedGeneration=generation; bindUi(status, "预览失败：{0}；可修改后重试或手动更新。", error.message || error); }
   }).finally(()=>{
     previewRunning=false;controls();fileStatus();schedulePreview();
+    void refreshSystemDocumentTheme();
   });
   return previewRun;
 }
@@ -255,12 +275,17 @@ async function navigate(load,route=null) {
   if (opening) return;
   if(editState&&visits[visitIndex]?.id===editState.documentId)visits[visitIndex].top=window.desktopViewer.readingPosition();
   opening = true; controls();
-  cancelPreview();
+  if (!themeSelection && !themeUpdating) cancelPreview();
   attemptedGeneration=previewGeneration;
   let savedDuringNavigation=false;
   let progress, stopTrackingScroll, userScrolled = false;
   const reader = document.getElementById('reader');
   try {
+    if (themeSelection) {
+      await cancelThemeSelection(false);
+      cancelPreview();
+    }
+    if (themeUpdating) { await themeRender; cancelPreview(); }
     await previewRun;
     await flushEditor();
     await window.desktopViewer.saveReadingState();
@@ -332,6 +357,7 @@ async function navigate(load,route=null) {
     }
     else if (selected.diagramType) bindUi(status, "图表预览完成 · 可以导出");
     else if (selected.readOnly) bindUi(status, "此文件以只读方式打开");
+    else if (window.desktopViewer.usedThemeFallback()) bindUi(status, '原文档主题不可用，已使用标准文档。');
     else bindUi(status, "{0}预览完成 · 图表已渲染 · 可以导出", selected.saved ? ui("已保存 · ") : '');
     if(selected.jumpAnchor&&!userScrolled&&![...document.querySelectorAll('#markdown-content [id]')].some(node=>node.id===selected.jumpAnchor))bindUi(status, "文档已打开，未找到锚点：{0}", selected.jumpAnchor);
     document.dispatchEvent(new Event('desktop:rendered'));
@@ -353,6 +379,7 @@ async function navigate(load,route=null) {
       void refreshRecent().catch(error => { status.textContent = error.message; });
       setTimeout(() => { void refreshChangedFile(); }, 0);
       schedulePreview();
+      void refreshSystemDocumentTheme();
       void drainExternalOpens();
     }
   }
@@ -721,14 +748,257 @@ async function applyLocale() {
 }
 function updateThemeLabels() {
   if (!settingsDefinition) return;
-  const chinese = globalThis.platform.i18n.getUILanguage() === 'zh_CN';
-  const select = document.getElementById('setting-themeId');
-  for (const [index, theme] of settingsDefinition.themes.entries()) {
-    select.options[index].textContent = chinese ? theme.name : theme.name_en || theme.name;
+  for (const key of ['themeId', ...Object.keys(pairFields)]) {
+    for (const option of document.getElementById('setting-' + key).options) option.textContent = themeLabel(option.value);
   }
 }
+
+function themeLabel(id) {
+  const item = settingsDefinition?.themes.find(theme => theme.id === id);
+  if (!item) return id;
+  return globalThis.platform.i18n.getUILanguage() === 'zh_CN' ? item.name : item.name_en || item.name;
+}
+
+function showThemeChoices() {
+  const query = themeQuery.value.trim().toLowerCase();
+  const { previewSlot } = themeSelection;
+  const matches = settingsDefinition.themes.filter(item =>
+    (!previewSlot || (item.category === 'dark') === (previewSlot === 'dark'))
+    && (!query || [item.name, item.name_en, item.id].some(value => value?.toLowerCase().includes(query))));
+  themeList.replaceChildren();
+  function group(name, entries) {
+    if (!entries.length) return;
+    const section = document.createElement('section');
+    const heading = document.createElement('h3');
+    heading.textContent = name;
+    section.append(heading);
+    for (const item of entries) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'theme-choice';
+      button.dataset.themeId = item.id;
+      const swatch = document.createElement('span');
+      swatch.className = 'theme-swatch';
+      swatch.dataset.colorScheme = item.colorScheme;
+      swatch.setAttribute('aria-hidden', 'true');
+      swatch.textContent = 'Aa';
+      const label = document.createElement('span');
+      label.textContent = themeLabel(item.id);
+      button.append(swatch, label);
+      button.onclick = () => { void tryDocumentTheme(item.id); };
+      section.append(button);
+    }
+    themeList.append(section);
+  }
+  if (!query) group(ui('推荐主题'), recommendedThemes.map(id => matches.find(item => item.id === id)).filter(Boolean));
+  const chinese = globalThis.platform.i18n.getUILanguage() === 'zh_CN';
+  for (const [id, category] of Object.entries(settingsDefinition.themeCategories)) {
+    group(chinese ? category.name : category.name_en || category.name, matches.filter(item => item.category === id));
+  }
+  if (!matches.length) {
+    const empty = document.createElement('p');
+    bindUi(empty, '没有匹配的主题。');
+    themeList.append(empty);
+  }
+  showThemeSwatches();
+  syncThemeChoices();
+}
+
+function showThemeSwatches() {
+  if (!themeSwatches) return;
+  for (const swatch of themeList.querySelectorAll('.theme-swatch')) {
+    const colors = themeSwatches[swatch.dataset.colorScheme];
+    if (!colors) continue;
+    swatch.style.setProperty('--swatch-paper', colors.paper);
+    swatch.style.setProperty('--swatch-text', colors.text);
+    swatch.style.setProperty('--swatch-accent', colors.accent);
+  }
+}
+
+function syncThemeChoices() {
+  const selection = themeSelection;
+  if (!selection) return;
+  const locked = Boolean(selection.saving || selection.closing);
+  themeApply.disabled = locked || selection.loading || !window.desktopViewer.hasDocumentThemeChanged(themePreferences, selection.draft);
+  themeCancel.disabled = locked;
+  themeMode.value = selection.draft.documentThemeMode;
+  themeMode.disabled = locked;
+  document.getElementById('document-theme-system').hidden = !selection.previewSlot;
+  for (const [slot, button] of Object.entries(themeSlots)) {
+    button.disabled = locked;
+    button.setAttribute('aria-pressed', String(slot === selection.previewSlot));
+  }
+  for (const button of themeList.querySelectorAll('button')) {
+    button.disabled = locked;
+    button.setAttribute('aria-pressed', String(button.dataset.themeId === selection.preview.theme.id));
+  }
+}
+
+function openDocumentThemes(launcher) {
+  const base = window.desktopViewer.documentTheme();
+  if (opening || booting || themeSelection || themeUpdating || !settingsDefinition || !base || !matchedPreview()
+      || editState.readOnly || editState.slidev || document.querySelector('dialog[open]')
+      || document.getElementById('desktop-app').dataset.mode === 'source') return;
+  clearTimeout(previewTimer);
+  const previewSlot = themePreferences.documentThemeMode === 'system' ? (isSystemDark() ? 'dark' : 'light') : null;
+  themeSelection = { document: request, launcher, base, preview: base, revision: 0, draft: { ...themePreferences }, previewSlot };
+  themeQuery.value = '';
+  themeList.scrollTop = 0;
+  bindUi(document.getElementById('document-theme-current'), '当前主题 · {0}', themeLabel(base.theme.id));
+  bindUi(themeStatus, '');
+  showThemeChoices();
+  themeSwatchesLoading ??= window.desktopViewer.themeSwatches(settingsDefinition.themes.map(item => item.colorScheme))
+    .then(colors => { themeSwatches = colors; showThemeSwatches(); });
+  themeDialog.showModal();
+  controls();
+}
+
+async function renderDocumentTheme(selection, prepared) {
+  if (window.desktopViewer.documentTheme() === prepared) return;
+  await window.desktopViewer.previewDocumentTheme(selection.document, prepared);
+}
+
+async function tryDocumentTheme(id, draft, slot) {
+  const selection = themeSelection;
+  if (!selection || selection.saving || selection.closing) return;
+  if (slot === undefined) slot = selection.previewSlot;
+  if (!draft) {
+    const key = slot ? slot + 'ThemeId' : 'themeId';
+    draft = { ...selection.draft, [key]: id };
+  }
+  const revision = ++selection.revision;
+  const current = () => themeSelection === selection && selection.revision === revision;
+  selection.loading = true;
+  bindUi(themeStatus, '正在加载主题 · {0}', themeLabel(id));
+  syncThemeChoices();
+  try {
+    const prepared = id === selection.base.theme.id ? selection.base
+      : id === selection.preview.theme.id ? selection.preview : await window.desktopViewer.prepareTheme(id);
+    if (!current()) return;
+    const render = themeRender.then(async () => {
+      if (!current()) return;
+      await renderDocumentTheme(selection, prepared);
+      selection.preview = prepared;
+      if (!current()) return;
+      const changedSlot = selection.previewSlot !== slot;
+      selection.draft = draft;
+      selection.previewSlot = slot;
+      if (changedSlot) showThemeChoices();
+    });
+    themeRender = render.catch(() => {});
+    await render;
+    if (current()) bindUi(themeStatus, prepared === selection.base ? '' : '正在试览 · {0}', themeLabel(id));
+  } catch (error) {
+    if (current()) bindUi(themeStatus, '主题加载失败：{0}', error.message || error);
+  } finally {
+    if (current()) { selection.loading = false; syncThemeChoices(); }
+  }
+}
+
+function finishThemeSelection(selection, restoreFocus) {
+  themeSelection = null;
+  if (themeDialog.open) themeDialog.close();
+  controls();
+  schedulePreview();
+  void refreshSystemDocumentTheme();
+  if (restoreFocus) {
+    const target = selection.launcher.getClientRects().length ? selection.launcher
+      : document.querySelector('[data-shell-action="document-menu"]');
+    target?.focus({ preventScroll: true });
+  }
+}
+
+function cancelThemeSelection(restoreFocus = true) {
+  const selection = themeSelection;
+  if (!selection) return Promise.resolve();
+  if (selection.saving) return selection.saving.then(() => cancelThemeSelection(restoreFocus));
+  if (selection.closing) return selection.closing;
+  selection.revision++;
+  selection.closing = (async () => {
+    await themeRender;
+    try { await renderDocumentTheme(selection, selection.base); }
+    catch (error) {
+      request = null;
+      attemptedGeneration = -1;
+      bindUi(status, '主题加载失败：{0}', error.message || error);
+    }
+    finishThemeSelection(selection, restoreFocus);
+  })();
+  syncThemeChoices();
+  return selection.closing;
+}
+
+themeQuery.addEventListener('input', showThemeChoices);
+themeMode.onchange = () => {
+  const draft = { ...themeSelection.draft, documentThemeMode: themeMode.value };
+  const slot = draft.documentThemeMode === 'system' ? (isSystemDark() ? 'dark' : 'light') : null;
+  const [id] = window.desktopViewer.resolveThemePreferences(draft, isSystemDark());
+  void tryDocumentTheme(id, draft, slot);
+};
+for (const [slot, button] of Object.entries(themeSlots)) {
+  button.onclick = () => {
+    const [id] = window.desktopViewer.resolveThemePreferences(themeSelection.draft, slot === 'dark');
+    void tryDocumentTheme(id, themeSelection.draft, slot);
+  };
+}
+themeDialog.addEventListener('cancel', event => { event.preventDefault(); void cancelThemeSelection(); });
+themeDialog.addEventListener('close', () => { if (!themeDialog.open && themeSelection) void cancelThemeSelection(false); });
+themeCancel.onclick = () => { void cancelThemeSelection(); };
+themeApply.onclick = () => {
+  const selection = themeSelection;
+  if (!selection || themeApply.disabled) return;
+  selection.saving = (async () => {
+    const candidates = window.desktopViewer.resolveThemePreferences(selection.draft, isSystemDark());
+    if (selection.preview.theme.id !== candidates[0]) {
+      const prepared = await window.desktopViewer.loadDocumentTheme(candidates);
+      await renderDocumentTheme(selection, prepared);
+      selection.preview = prepared;
+    }
+    await window.desktopViewer.saveSettings(selection.draft);
+    themePreferences = selection.draft;
+    bindUi(status, '已应用主题 · {0}', themeLabel(selection.preview.theme.id));
+    finishThemeSelection(selection, true);
+  })().catch(error => {
+    bindUi(themeStatus, '保存主题失败：{0}', error.message || error);
+  }).finally(() => { selection.saving = null; syncThemeChoices(); });
+  syncThemeChoices();
+};
+themeDialog.addEventListener('keydown', event => {
+  if (!event.target.closest('.theme-choice, #document-theme-query') || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+  const choices = [...themeList.querySelectorAll('button:not(:disabled)')];
+  if (!choices.length) return;
+  event.preventDefault();
+  const current = choices.indexOf(document.activeElement);
+  const step = event.key === 'ArrowDown' ? 1 : -1;
+  choices[current < 0 ? (step > 0 ? 0 : choices.length - 1) : (current + step + choices.length) % choices.length].focus();
+});
+async function refreshSystemDocumentTheme() {
+  if (themePreferences?.documentThemeMode !== 'system' || themeSelection || themeUpdating || opening
+      || previewRunning || !request || request.slidev || !window.desktopViewer.documentTheme()) return;
+  const selected = request, dark = isSystemDark();
+  const candidates = window.desktopViewer.resolveThemePreferences(themePreferences, dark);
+  if (candidates[0] === window.desktopViewer.documentTheme().theme.id) return;
+  themeUpdating = true;
+  const update = themeRender.then(async () => {
+    const prepared = await window.desktopViewer.loadDocumentTheme(candidates);
+    if (request === selected && isSystemDark() === dark && !opening) {
+      await renderDocumentTheme({ document: selected }, prepared);
+    }
+  });
+  themeRender = update.catch(error => bindUi(status, '主题加载失败：{0}', error.message || error));
+  controls();
+  await themeRender;
+  themeUpdating = false;
+  controls();
+  schedulePreview();
+  if (isSystemDark() !== dark) void refreshSystemDocumentTheme();
+}
+document.addEventListener('desktop:system-theme', () => { void refreshSystemDocumentTheme(); });
 const settingControls = {
+  documentThemeMode: { group: 'document', label: '主题模式', options: ['固定主题', '跟随系统'] },
   themeId: { group: 'document', label: '文档主题' },
+  lightThemeId: { group: 'document', label: '浅色文档主题' },
+  darkThemeId: { group: 'document', label: '深色文档主题' },
   frontmatterDisplay: { group: 'document', label: 'Frontmatter', options: ['隐藏', '表格', '源码'] },
   tableLayout: { group: 'document', label: '表格对齐', options: ['左对齐', '居中', '居中并铺满'] },
   imageLayout: { group: 'document', label: '图片对齐', options: ['左对齐', '居中'] },
@@ -744,6 +1014,9 @@ function showSettingValues(values) {
   for (const field of document.querySelectorAll('[data-setting-key]')) {
     const value = values[field.dataset.settingKey];
     if (field.type === 'checkbox') field.checked = value;
+    else if (field.tagName === 'SELECT' && ![...field.options].some(option => option.value === value)) {
+      field.value = settingsDefinition.rules.find(rule => rule.key === field.dataset.settingKey).default;
+    }
     else field.value = value;
   }
 }
@@ -760,7 +1033,8 @@ async function initializeSettingsForm() {
     const label = document.createElement('label');
     const caption = document.createElement('span');
     bindUi(caption, info.label);
-    const field = document.createElement(rule.type === 'enum' || rule.key === 'themeId' ? 'select' : 'input');
+    const themeField = rule.key === 'themeId' || rule.key in pairFields;
+    const field = document.createElement(rule.type === 'enum' || themeField ? 'select' : 'input');
     field.dataset.settingKey = rule.key;
     field.id = `setting-${rule.key}`;
     if (rule.type === 'enum') {
@@ -769,8 +1043,12 @@ async function initializeSettingsForm() {
         bindUi(option, info.options[index]);
         field.add(option);
       });
-    } else if (rule.key === 'themeId') {
-      for (const theme of definition.themes) field.add(new Option(theme.name, theme.id));
+    } else if (themeField) {
+      for (const theme of definition.themes) {
+        if (!pairFields[rule.key] || (theme.category === 'dark') === (pairFields[rule.key] === 'dark')) {
+          field.add(new Option(theme.name, theme.id));
+        }
+      }
     } else if (rule.type === 'boolean') {
       field.type = 'checkbox';
       label.className = 'shell-check';
@@ -782,6 +1060,7 @@ async function initializeSettingsForm() {
     document.getElementById(`settings-${info.group}-fields`).append(label);
   }
   settingsDefinition = definition;
+  themePreferences = window.desktopViewer.readDocumentThemePreferences(definition.values);
   updateThemeLabels();
   showSettingValues(definition.values);
   applySidebarSettings(definition.values);
@@ -806,6 +1085,7 @@ document.getElementById('settings-apply').addEventListener('click', () => {
   void navigate(async () => {
     try {
       await window.desktopViewer.saveSettings(values);
+      themePreferences = window.desktopViewer.readDocumentThemePreferences(values);
       applySidebarSettings(values);
       bindUi(document.getElementById('settings-status'), "设置已保存。");
       return editState ? window.desktop.activate(editState.documentId) : null;
@@ -864,13 +1144,14 @@ void window.desktopViewer.init().then(async () => {
 async function exportDocument(format, assets, pdf) {
     const isAssets = format === 'assets';
     const selected = isAssets ? editState : request;
-    if (exporting || opening || !selected || (isAssets ? !assetsCurrent() : selected.readOnly && !selected.diagramType && !(selected.slidev && format === 'pdf' && window.desktopViewer.slideStatus()?.issues === 0))) return;
+    if (exporting || opening || themeSelection || themeUpdating || !selected || (isAssets ? !assetsCurrent() : selected.readOnly && !selected.diagramType && !(selected.slidev && format === 'pdf' && window.desktopViewer.slideStatus()?.issues === 0))) return;
     exporting = true; controls();
     const label = isAssets ? ui('文档资产') : format.toUpperCase();
     lastTask = { filename:uiFilename(selected), format:label, state:'running', message:ui("正在准备 {0}…", label) };
     bindUi(status, "正在准备 {0}…", label);
     try {
-      exportPromise = window.desktop.exportDocument({ format, assets, documentId: selected.documentId, documentVersion: selected.documentVersion, ...pdf });
+      exportPromise = window.desktop.exportDocument({ format, assets, documentId: selected.documentId, documentVersion: selected.documentVersion,
+        themeId: window.desktopViewer.documentTheme()?.theme.id, ...pdf });
       const result = await exportPromise;
       if (result?.canceled) bindUi(status, '已取消导出');
       else if (isAssets && result.count) bindUi(status, '已保存 {0} 项资产：{1}（{2} 项不可用）', result.count, result.path, result.failed.length);
@@ -961,7 +1242,7 @@ window.desktopApp = {
   closeTabs,
   revealWorkspaceFile,
   state:() => ({ document:editState, tabs:tabItems, busy:opening || booting, dirty:editorDirty(), exporting, task:lastTask,
-    preview:{running:previewRunning,live:livePreview,synchronized:scrollSync,current:matchedPreview()} }),
+    themePreview:Boolean(themeSelection) || themeUpdating, preview:{running:previewRunning,live:livePreview,synchronized:scrollSync,current:matchedPreview()} }),
   configurePreview:preferences => {
     if(typeof preferences.livePreview==='boolean' && preferences.livePreview!==livePreview) {
       livePreview=preferences.livePreview;
@@ -972,6 +1253,10 @@ window.desktopApp = {
   },
   activate:activateTab,
   openRecent:id => navigate(() => window.desktop.openRecent(id)),
+  openDocumentThemes,
+  documentThemeId:() => window.desktopViewer.documentTheme()?.theme.id,
+  documentThemeMode:() => themePreferences?.documentThemeMode,
+  themeLabel,
   export:exportDocument,
   loadAssets,
 };

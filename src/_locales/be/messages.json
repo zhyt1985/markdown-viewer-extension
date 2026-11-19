@@ -1,4 +1,11 @@
 {
+  "document_theme_mode": { "message": "Рэжым тэмы" },
+  "document_theme_fixed": { "message": "Фіксаваная тэма" },
+  "document_theme_system": { "message": "Як у сістэме" },
+  "document_theme_light": { "message": "Светлая тэма дакумента" },
+  "document_theme_dark": { "message": "Цёмная тэма дакумента" },
+  "document_theme_apply": { "message": "Ужыць" },
+  "document_theme_preview": { "message": "Папярэдні прагляд тэмы" },
   "about": {
     "message": "Аб праграме",
     "description": "Menu item for about"

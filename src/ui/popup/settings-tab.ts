@@ -6,7 +6,9 @@
 import Localization, { DEFAULT_SETTING_LOCALE } from '../../utils/localization';
 import type { LocaleInfo, LocaleRegistry } from '../../utils/localization';
 import { translate, applyI18nText, getUiLocale } from './i18n-helpers';
-import { storageGet, storageSet } from './storage-helper';
+import { saveBrowserDocumentThemes, storageGet, storageSet } from './storage-helper';
+import { readDocumentThemePreferences, type DocumentThemePreferences } from '../../utils/document-theme';
+import { mountDocumentThemeControls } from './document-theme-controls';
 import type { EmojiStyle } from '../../types/docx.js';
 import { DEFAULT_SETTINGS } from '../../config/settings.generated';
 
@@ -133,7 +135,7 @@ export type PanelSideMode = boolean;
 /**
  * User settings structure
  */
-interface Settings {
+interface Settings extends Partial<DocumentThemePreferences> {
   maxCacheItems: number;
   themeId?: string;
   preferredLocale: string;
@@ -204,7 +206,7 @@ export function createSettingsTabManager({
    */
   async function loadSettings(): Promise<void> {
     try {
-      const result = await storageGet(['markdownViewerSettings']);
+      const result = await storageGet(['markdownViewerSettings', 'selectedTheme']);
       if (result.markdownViewerSettings) {
         settings = { ...settings, ...result.markdownViewerSettings };
       }
@@ -215,9 +217,9 @@ export function createSettingsTabManager({
 
       // Prefer the unified settings key, but keep fallback compatibility
       // with the legacy selectedTheme storage key.
-      const themeResult = await storageGet(['selectedTheme']);
-      currentTheme = settings.themeId || (themeResult.selectedTheme as string) || 'default';
-      settings.themeId = currentTheme;
+      const preferences = readDocumentThemePreferences(result.markdownViewerSettings as Partial<DocumentThemePreferences>, result.selectedTheme);
+      Object.assign(settings, preferences);
+      currentTheme = preferences.themeId;
     } catch (error) {
       console.error('Failed to load settings:', error);
     }
@@ -239,7 +241,7 @@ export function createSettingsTabManager({
           const value = parseInt(maxCacheItemsEl.value, 10);
           if (!Number.isNaN(value)) {
             settings.maxCacheItems = value;
-            await saveSettingsToStorage();
+            await saveSettingsToStorage('maxCacheItems');
           }
         });
       }
@@ -261,7 +263,7 @@ export function createSettingsTabManager({
         docxHrDisplayEl.dataset.listenerAdded = 'true';
         docxHrDisplayEl.addEventListener('change', async () => {
           settings.docxHrDisplay = docxHrDisplayEl.value as Settings['docxHrDisplay'];
-          await saveSettingsToStorage();
+          await saveSettingsToStorage('docxHrDisplay');
         });
       }
     }
@@ -274,7 +276,7 @@ export function createSettingsTabManager({
         docxEmojiStyleEl.dataset.listenerAdded = 'true';
         docxEmojiStyleEl.addEventListener('change', async () => {
           settings.docxEmojiStyle = docxEmojiStyleEl.value as EmojiStyle;
-          await saveSettingsToStorage();
+          await saveSettingsToStorage('docxEmojiStyle');
         });
       }
     }
@@ -287,7 +289,7 @@ export function createSettingsTabManager({
         frontmatterDisplayEl.dataset.listenerAdded = 'true';
         frontmatterDisplayEl.addEventListener('change', async () => {
           settings.frontmatterDisplay = frontmatterDisplayEl.value as FrontmatterDisplay;
-          await saveSettingsToStorage();
+          await saveSettingsToStorage('frontmatterDisplay');
           // Notify all tabs to re-render
           notifySettingChanged('frontmatterDisplay', settings.frontmatterDisplay);
         });
@@ -302,7 +304,7 @@ export function createSettingsTabManager({
         tableMergeEmptyEl.dataset.listenerAdded = 'true';
         tableMergeEmptyEl.addEventListener('change', async () => {
           settings.tableMergeEmpty = tableMergeEmptyEl.checked;
-          await saveSettingsToStorage();
+          await saveSettingsToStorage('tableMergeEmpty');
           // Notify all tabs to re-render
           notifySettingChanged('tableMergeEmpty', settings.tableMergeEmpty);
         });
@@ -317,7 +319,7 @@ export function createSettingsTabManager({
         tableLayoutEl.dataset.listenerAdded = 'true';
         tableLayoutEl.addEventListener('change', async () => {
           settings.tableLayout = tableLayoutEl.value as TableLayout;
-          await saveSettingsToStorage();
+          await saveSettingsToStorage('tableLayout');
           // Notify all tabs to re-render
           notifySettingChanged('tableLayout', settings.tableLayout);
         });
@@ -332,7 +334,7 @@ export function createSettingsTabManager({
         imageLayoutEl.dataset.listenerAdded = 'true';
         imageLayoutEl.addEventListener('change', async () => {
           settings.imageLayout = imageLayoutEl.value as 'left' | 'center';
-          await saveSettingsToStorage();
+          await saveSettingsToStorage('imageLayout');
           // Notify all tabs to re-render
           notifySettingChanged('imageLayout', settings.imageLayout);
         });
@@ -347,7 +349,7 @@ export function createSettingsTabManager({
         diagramLayoutEl.dataset.listenerAdded = 'true';
         diagramLayoutEl.addEventListener('change', async () => {
           settings.diagramLayout = diagramLayoutEl.value as 'left' | 'center';
-          await saveSettingsToStorage();
+          await saveSettingsToStorage('diagramLayout');
           // Notify all tabs to re-render
           notifySettingChanged('diagramLayout', settings.diagramLayout);
         });
@@ -362,7 +364,7 @@ export function createSettingsTabManager({
         swapPanelSideEl.dataset.listenerAdded = 'true';
         swapPanelSideEl.addEventListener('change', async () => {
           settings.swapPanelSide = swapPanelSideEl.checked;
-          await saveSettingsToStorage();
+          await saveSettingsToStorage('swapPanelSide');
           notifySettingChanged('swapPanelSide', settings.swapPanelSide);
         });
       }
@@ -376,7 +378,7 @@ export function createSettingsTabManager({
         firstLineIndentEl.dataset.listenerAdded = 'true';
         firstLineIndentEl.addEventListener('change', async () => {
           settings.firstLineIndent = parseInt(firstLineIndentEl.value, 10);
-          await saveSettingsToStorage();
+          await saveSettingsToStorage('firstLineIndent');
           notifySettingChanged('firstLineIndent', settings.firstLineIndent);
         });
       }
@@ -530,9 +532,7 @@ export function createSettingsTabManager({
 
       try {
         settings.preferredLocale = newLocale;
-        await storageSet({
-          markdownViewerSettings: settings
-        });
+        await persistSettingsFields({ preferredLocale: newLocale });
 
         await Localization.setPreferredLocale(newLocale);
         safeSendMessage({
@@ -697,11 +697,15 @@ export function createSettingsTabManager({
   /**
    * Save settings to storage (internal helper)
    */
-  async function saveSettingsToStorage(): Promise<void> {
+  function persistSettingsFields(fields: Partial<Settings>): Promise<void> {
+    return storageSet(chrome.runtime.getManifest().manifest_version === 3
+      ? { markdownViewerSettingsPatch: fields }
+      : { markdownViewerSettings: settings });
+  }
+
+  async function saveSettingsToStorage(key: keyof Settings): Promise<void> {
     try {
-      await storageSet({
-        markdownViewerSettings: settings
-      });
+      await persistSettingsFields({ [key]: settings[key] });
       showMessage(translate('settings_save_success'), 'success');
     } catch (error) {
       console.error('Failed to save settings:', error);
@@ -743,6 +747,30 @@ export function createSettingsTabManager({
 
       // Populate theme selector with categories
       const themeSelector = document.getElementById('theme-selector') as HTMLSelectElement | null;
+      const controlsRoot = document.getElementById('document-theme-controls');
+      if (controlsRoot && chrome.runtime.getManifest().manifest_version === 3) {
+        if (themeSelector?.parentElement) themeSelector.parentElement.hidden = true;
+        controlsRoot.replaceChildren();
+        const latest = await storageGet(['markdownViewerSettings', 'selectedTheme']);
+        let saved = readDocumentThemePreferences(latest.markdownViewerSettings as Partial<DocumentThemePreferences>, latest.selectedTheme);
+        const controls = mountDocumentThemeControls(controlsRoot, themes, key => translate(key), getUiLocale().startsWith('zh'), async values => {
+          controlsRoot.querySelectorAll('select').forEach(field => { field.disabled = true; });
+          try {
+            await saveBrowserDocumentThemes(values);
+            saved = values;
+            Object.assign(settings, values);
+            currentTheme = values.themeId;
+            showMessage(translate('settings_theme_changed'), 'success');
+          } catch {
+            controls.setValues(saved);
+            showMessage(translate('settings_save_failed'), 'error');
+          } finally {
+            controlsRoot.querySelectorAll('select').forEach(field => { field.disabled = false; });
+          }
+        });
+        controls.setValues(saved);
+        return;
+      }
       if (themeSelector) {
         themeSelector.innerHTML = '';
 
@@ -853,9 +881,7 @@ export function createSettingsTabManager({
         settings.docxEmojiStyle = docxEmojiStyleEl.value as EmojiStyle;
       }
 
-      await storageSet({
-        markdownViewerSettings: settings
-      });
+      await persistSettingsFields({ maxCacheItems, docxHrDisplay: settings.docxHrDisplay, docxEmojiStyle: settings.docxEmojiStyle });
 
       if (onReloadCacheData) {
         onReloadCacheData();
@@ -889,7 +915,8 @@ export function createSettingsTabManager({
       };
 
       await storageSet({
-        markdownViewerSettings: settings
+        markdownViewerSettings: settings,
+        selectedTheme: DEFAULT_SETTINGS.themeId,
       });
 
       await Localization.setPreferredLocale(DEFAULT_SETTING_LOCALE);
@@ -907,6 +934,7 @@ export function createSettingsTabManager({
       }
 
       loadSettingsUI();
+      await loadThemes();
       showMessage(translate('settings_reset_success'), 'success');
     } catch (error) {
       console.error('Failed to reset settings:', error);

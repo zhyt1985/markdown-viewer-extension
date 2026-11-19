@@ -75,3 +75,8 @@ export async function storageGet(keys: string[]): Promise<Record<string, unknown
 export async function storageSet(items: Record<string, unknown>): Promise<void> {
   await sendToBackground<{ success: boolean }>('STORAGE_SET', { items });
 }
+
+/** Chromium applies this patch against the current settings in its background worker. */
+export async function saveBrowserDocumentThemes(preferences: import('../../utils/document-theme').DocumentThemePreferences): Promise<void> {
+  await storageSet({ documentThemePreferences: preferences });
+}

@@ -70,6 +70,7 @@ export type { ThemeRegistry };
 interface ThemeMetadata {
   id: string;
   name: string;
+  colorScheme: string;
   name_en?: string;
   description?: string;
   description_en?: string;
@@ -223,7 +224,7 @@ class ThemeManager {
    * @param themeId - Theme ID (e.g., 'default', 'academic')
    * @returns Theme configuration object
    */
-  async loadTheme(themeId: string): Promise<Theme> {
+  async loadTheme(themeId: string, { activate = true } = {}): Promise<Theme> {
     // Ensure font fallbacks are loaded
     await this.initialize();
     
@@ -233,7 +234,7 @@ class ThemeManager {
         throw new Error('Platform not available');
       }
       const theme = await fetchJSON(platform.resource.getURL(`themes/presets/${themeId}.json`)) as Theme;
-      this.currentTheme = theme;
+      if (activate) this.currentTheme = theme;
       return theme;
     } catch (error) {
       console.error('Error loading theme:', error);
@@ -367,6 +368,7 @@ class ThemeManager {
           return {
             id: theme.id,
             name: theme.name,
+            colorScheme: theme.colorScheme,
             name_en: theme.name_en,
             description: theme.description,
             description_en: theme.description_en,
