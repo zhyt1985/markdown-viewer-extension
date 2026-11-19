@@ -183,8 +183,11 @@ be canceled. It scans up to 20,000 entries, 10,000 Markdown files, 64 MiB of
 content, 32 nested directory levels and 200 results; limit hits and skipped
 entries are reported.
 
-**设置** now exposes all 12 shared settings, including the locale selector.
-Choose from all 34 registered document themes, set Frontmatter display,
+**设置** exposes the shared settings, including the locale selector.
+Choose from all 34 registered document themes in the reading toolbar. The
+theme picker previews changes on the current document and can follow the
+system using independently selected light and dark presets. Document settings
+also control Frontmatter display,
 table/image/diagram alignment, empty-cell merging, first-line indentation,
 Word separator and emoji options, and file sidebar position and width.
 Choose **应用并保存** to persist document, Word and sidebar changes and refresh
