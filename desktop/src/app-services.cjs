@@ -18,6 +18,16 @@ function createAppServices(stateStore, cache, isDocumentAllowed, onChange = () =
   async function dispatch(type, payload = {}) {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw Error('Invalid service payload');
     if (type === 'STORAGE_GET') return stateStore.get(validateKeys(payload.keys));
+    if (type === 'SETTINGS_PATCH') {
+      validateSettings(payload.settings);
+      let settings;
+      await stateStore.mutate(values => {
+        settings = { ...values.markdownViewerSettings, ...payload.settings };
+        values.markdownViewerSettings = settings;
+      });
+      onChange({ type: 'SETTINGS_CHANGED' }, settings);
+      return {};
+    }
     if (type === 'STORAGE_SET') {
       if (!payload.items || typeof payload.items !== 'object' || Array.isArray(payload.items)) throw Error('Invalid storage items');
       validateKeys(Object.keys(payload.items));

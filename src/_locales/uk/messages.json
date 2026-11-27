@@ -1,4 +1,11 @@
 {
+  "document_theme_mode": { "message": "Режим теми" },
+  "document_theme_fixed": { "message": "Фіксована тема" },
+  "document_theme_system": { "message": "Як у системі" },
+  "document_theme_light": { "message": "Світла тема документа" },
+  "document_theme_dark": { "message": "Темна тема документа" },
+  "document_theme_apply": { "message": "Застосувати" },
+  "document_theme_preview": { "message": "Попередній перегляд теми" },
   "about": {
     "message": "Про програму",
     "description": "Menu item for about"

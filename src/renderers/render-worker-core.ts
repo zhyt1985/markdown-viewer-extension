@@ -44,29 +44,25 @@ const rendererMap = new Map<string, BaseRenderer>(
 // Store current theme configuration
 let currentThemeConfig: RendererThemeConfig | null = null;
 
-// Track injected font stylesheet URLs to avoid duplicates
-const injectedFontUrls = new Set<string>();
+const fontLoads = new Map<string, Promise<void>>();
 
 // ============================================================================
 // Functions
 // ============================================================================
 
-// Pending font load promise — resolved when the injected font stylesheet has loaded
-let fontLoadPromise: Promise<void> = Promise.resolve();
-
 /**
  * Inject external font stylesheet <link> into the document.
  * Deduplicates by URL.
  */
-function injectFontUrl(url: string | undefined): void {
+function injectFontUrl(url: string | undefined): Promise<void> | undefined {
   if (!url || typeof document === 'undefined') return;
-  if (injectedFontUrls.has(url)) return;
-  injectedFontUrls.add(url);
+  const pending = fontLoads.get(url);
+  if (pending) return pending;
   const link = document.createElement('link');
   link.rel = 'stylesheet';
   link.href = url;
   // Wait for the stylesheet to load, then wait for fonts to finish loading
-  fontLoadPromise = new Promise<void>((resolve) => {
+  const loaded = new Promise<void>((resolve) => {
     link.onload = () => {
       (document.fonts?.ready ?? Promise.resolve()).then(() => resolve());
     };
@@ -74,7 +70,9 @@ function injectFontUrl(url: string | undefined): void {
       resolve();
     };
   });
+  fontLoads.set(url, loaded);
   document.head.appendChild(link);
+  return loaded;
 }
 
 /**
@@ -100,14 +98,9 @@ export function getThemeConfig(): RendererThemeConfig | null {
  * @returns Render result with base64, width, height
  */
 export async function handleRender({ renderType, input, themeConfig }: RenderRequest): Promise<RenderResult> {
-  // Update theme config if provided
-  if (themeConfig) {
-    currentThemeConfig = themeConfig;
-    injectFontUrl(themeConfig.fontUrl);
-  }
-
-  // Wait for any pending font loads before rendering
-  await fontLoadPromise;
+  // Omitted config uses the host default. A supplied config belongs to this request only.
+  const requestConfig = themeConfig === undefined ? currentThemeConfig : themeConfig;
+  await injectFontUrl(requestConfig?.fontUrl);
 
   // Find renderer
   const renderer = rendererMap.get(renderType);
@@ -116,7 +109,7 @@ export async function handleRender({ renderType, input, themeConfig }: RenderReq
   }
 
   // Perform render with current theme config
-  const result = await renderer.render(input, currentThemeConfig);
+  const result = await renderer.render(input, requestConfig);
   if (!result) {
     throw new Error('Renderer returned empty result');
   }

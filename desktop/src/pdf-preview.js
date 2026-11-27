@@ -4,16 +4,20 @@ window.createDesktopPdfPreview = (api, bindUi) => {
   const margin = byId('pdf-margin'), start = byId('pdf-preview-start'), save = byId('export-start');
   const previous = byId('pdf-preview-previous'), next = byId('pdf-preview-next');
   const status = byId('pdf-preview-status'), surface = byId('pdf-preview-surface');
-  let enabled = false, slide = false, running, result, library;
+  let enabled = false, slide = false, running, result, library, stale = false;
 
   const layout = () => slide ? undefined : {
     paper: byId('pdf-paper').value, orientation: byId('pdf-orientation').value, margin: margin.valueAsNumber,
   };
-  const identity = selected => selected && `${selected.documentId}:${selected.documentVersion}`;
+  const identity = selected => selected && JSON.stringify([
+    selected.documentId, selected.documentVersion, api().documentThemeId(),
+    selected.slidev ? null : api().mermaidAppearance(),
+  ]);
   const valid = () => slide || margin.validity.valid;
   function controls() {
-    start.disabled = Boolean(running) || !valid() || !api().state().preview.current;
-    save.disabled = Boolean(running) || (enabled && (!valid() || !api().state().preview.current));
+    const state = api().state();
+    start.disabled = Boolean(running) || !valid() || !state.preview.current || state.themePreview;
+    save.disabled = Boolean(running) || state.themePreview || (enabled && (stale || !valid() || !state.preview.current));
     previous.hidden = next.hidden = !result?.page;
     previous.disabled = Boolean(result?.paint) || !result?.page || result.page === 1;
     next.disabled = Boolean(result?.paint) || !result?.page || result.page === result.document.numPages;
@@ -38,6 +42,10 @@ window.createDesktopPdfPreview = (api, bindUi) => {
     bindUi(status, '');
     controls();
   }
+  function discard() {
+    stale = false;
+    reset();
+  }
   async function draw(job, number) {
     if (result !== job || job.paint) return;
     // Guard from the moment getPage starts, not just while it paints.
@@ -55,6 +63,7 @@ window.createDesktopPdfPreview = (api, bindUi) => {
       await job.paint.promise;
       if (result !== job) return;
       job.page = number;
+      stale = false;
       surface.hidden = false;
       bindUi(status, '第 {0} / {1} 页', number, job.document.numPages);
     } finally {
@@ -77,6 +86,7 @@ window.createDesktopPdfPreview = (api, bindUi) => {
     try {
       const response = await window.desktop.exportDocument({
         format: 'pdf', documentId: selected.documentId, documentVersion: selected.documentVersion,
+        themeId: selected.slidev ? undefined : api().documentThemeId(),
         pdfOptions: layout(), previewRequest: job.requestId,
       });
       if (job.canceled || response.canceled) return;
@@ -103,13 +113,17 @@ window.createDesktopPdfPreview = (api, bindUi) => {
   };
   previous.onclick = () => step(-1);
   next.onclick = () => step(1);
-  options.addEventListener('input', reset);
-  dialog.addEventListener('close', () => { enabled = false; reset(); });
+  options.addEventListener('input', discard);
+  dialog.addEventListener('close', () => { enabled = false; discard(); });
   document.addEventListener('desktop:changed', () => {
     if (!enabled || !dialog.open) return;
     const source = identity(api().state().document);
-    if ((running && running.document !== source) || (result && result.source !== source)) reset();
-    else controls();
+    if ((running && !running.canceled && running.document !== source) || (result && result.source !== source)) {
+      stale = true;
+      reset();
+      bindUi(status, '主题或排版已变化，请重新生成分页预览。');
+    }
+    controls();
   });
   return {
     sync(selected) {
@@ -118,7 +132,7 @@ window.createDesktopPdfPreview = (api, bindUi) => {
       slide = Boolean(selected?.slidev);
       panel.hidden = !enabled;
       options.hidden = slide;
-      if (wasEnabled && !enabled) reset();
+      if (wasEnabled && !enabled) discard();
       else controls();
     },
     selection() {

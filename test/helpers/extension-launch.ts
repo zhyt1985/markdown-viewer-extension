@@ -15,6 +15,8 @@
  * bare `--headless` as the *legacy* headless mode, which cannot load extensions,
  * so the flag is swapped for `--headless=new` (supported since Chrome 112).
  * `MV_EXT_HEADED=1` forces a visible window when debugging.
+ * `MV_EXT_LOAD_VIA_CDP=1` installs into the isolated test profile through the
+ * browser's Extensions domain, for branded builds that reject the CLI flag.
  */
 
 import fs from 'node:fs';
@@ -28,13 +30,13 @@ type LaunchPersistentContextOptions = NonNullable<Parameters<typeof chromium.lau
 
 export const SKIP_EXT = process.env.MV_SKIP_EXT_TESTS === '1';
 
-/** Built unpacked extension (`npm run build:chrome`). */
-export const EXT_DIR = path.resolve('dist/chrome');
+/** Built unpacked Chromium extension. Set MV_EXT_DIR to exercise the Edge package. */
+export const EXT_DIR = path.resolve(process.env.MV_EXT_DIR?.trim() || 'dist/chrome');
 
 /** Fail fast with the actionable message the suites used to inline. */
 export function assertExtensionBuilt(): void {
   if (!fs.existsSync(path.join(EXT_DIR, 'manifest.json'))) {
-    throw new Error('dist/chrome missing — run "node chrome/build.js" first');
+    throw new Error(`Missing extension manifest in ${EXT_DIR}. Build the selected extension first.`);
   }
 }
 
@@ -102,6 +104,27 @@ export async function launchExtensionContext(
   userDataDir: string,
   overrides: LaunchPersistentContextOptions = {},
 ): Promise<BrowserContext> {
+  if (process.env.MV_EXT_LOAD_VIA_CDP === '1') {
+    const executablePath = chromeExecutable();
+    if (!executablePath) throw Error('MV_EXT_LOAD_VIA_CDP requires MV_CHROME_EXECUTABLE');
+    const context = await chromium.launchPersistentContext(userDataDir, {
+      viewport: { width: 1440, height: 900 },
+      headless: process.env.MV_EXT_HEADED !== '1',
+      ...overrides,
+      executablePath,
+      ignoreDefaultArgs: ['--disable-extensions'],
+      args: ['--enable-unsafe-extension-debugging', '--allow-file-access-from-files', ...(overrides.args ?? [])],
+    });
+    try {
+      const session = await context.browser()!.newBrowserCDPSession();
+      await session.send('Extensions.loadUnpacked', { path: EXT_DIR });
+      await session.detach();
+      return context;
+    } catch (error) {
+      await context.close();
+      throw error;
+    }
+  }
   return chromium.launchPersistentContext(userDataDir, extensionLaunchOptions(overrides));
 }
 

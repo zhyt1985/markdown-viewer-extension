@@ -1,4 +1,11 @@
 {
+  "document_theme_mode": { "message": "Temaläge" },
+  "document_theme_fixed": { "message": "Fast tema" },
+  "document_theme_system": { "message": "Följ systemet" },
+  "document_theme_light": { "message": "Ljust dokumenttema" },
+  "document_theme_dark": { "message": "Mörkt dokumenttema" },
+  "document_theme_apply": { "message": "Tillämpa" },
+  "document_theme_preview": { "message": "Förhandsgranska temat" },
   "about": {
     "message": "Om",
     "description": "Menu item for about"

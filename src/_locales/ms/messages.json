@@ -1,4 +1,11 @@
 {
+  "document_theme_mode": { "message": "Mod tema" },
+  "document_theme_fixed": { "message": "Tema tetap" },
+  "document_theme_system": { "message": "Ikut sistem" },
+  "document_theme_light": { "message": "Tema cerah dokumen" },
+  "document_theme_dark": { "message": "Tema gelap dokumen" },
+  "document_theme_apply": { "message": "Guna" },
+  "document_theme_preview": { "message": "Pratonton tema" },
   "about": {
     "message": "Perihal",
     "description": "Menu item for about"

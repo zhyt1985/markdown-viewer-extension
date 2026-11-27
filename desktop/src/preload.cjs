@@ -21,6 +21,11 @@ contextBridge.exposeInMainWorld('desktop', {
     return ()=>ipcRenderer.removeListener('desktop:external-open',listener);
   },
   appInfo: () => ipcRenderer.invoke('desktop:app-info'),
+  onSystemTheme: handler => {
+    const listener = (_event, dark) => handler(dark);
+    ipcRenderer.on('desktop:system-theme', listener);
+    return () => ipcRenderer.removeListener('desktop:system-theme', listener);
+  },
   htmlPreview: (operation, payload) => ipcRenderer.invoke('desktop:html-preview', operation, payload),
   htmlImport: (operation, payload) => ipcRenderer.invoke('desktop:html-import', operation, payload),
   resourceFolders: payload => ipcRenderer.invoke('desktop:resource-folders', payload),

@@ -167,16 +167,35 @@ export const BOOK_PRINT_CSS = `
     }
   `;
 
-export async function printElement(element: HTMLElement, title = document.title, extraCss = ''): Promise<void> {
+export async function printElement(
+  element: HTMLElement, title = document.title, extraCss = '', waitForPrint = false,
+): Promise<void> {
+  const snapshot = !element.isConnected ? document.createElement('div') : null;
+  if (snapshot) {
+    snapshot.id = 'mv-print-snapshot';
+    snapshot.append(element);
+    document.body.append(snapshot);
+    extraCss += `
+      @media screen { #mv-print-snapshot { display: none !important; } }
+      @media print {
+        body > :not(#mv-print-snapshot) { display: none !important; }
+        #mv-print-snapshot { display: block !important; }
+      }
+    `;
+  }
   const printStyle = document.createElement('style');
   printStyle.id = 'mv-print-inject';
   printStyle.textContent = buildPrintCss(element, extraCss);
   document.head.appendChild(printStyle);
 
+  let finish!: () => void;
+  const finished = new Promise<void>(resolve => { finish = resolve; });
   const cleanup = () => {
-    if (printStyle.parentNode) {
-      printStyle.parentNode.removeChild(printStyle);
-    }
+    window.removeEventListener('afterprint', cleanup);
+    window.removeEventListener('pagehide', cleanup);
+    printStyle.remove();
+    snapshot?.remove();
+    finish();
   };
 
   // Detect if print is blocked by sandbox (e.g., CSP sandbox directive)
@@ -185,17 +204,23 @@ export async function printElement(element: HTMLElement, title = document.title,
   let printTriggered = false;
   const beforePrintHandler = () => { printTriggered = true; };
   window.addEventListener('beforeprint', beforePrintHandler);
+  window.addEventListener('afterprint', cleanup, { once: true });
+  window.addEventListener('pagehide', cleanup, { once: true });
 
-  window.print();
-
-  window.removeEventListener('beforeprint', beforePrintHandler);
+  try {
+    window.print();
+  } catch (error) {
+    cleanup();
+    throw error;
+  } finally {
+    window.removeEventListener('beforeprint', beforePrintHandler);
+  }
 
   if (!printTriggered) {
     cleanup();
     throw new Error(PRINT_BLOCKED_BY_SANDBOX);
   }
 
-  window.addEventListener('afterprint', cleanup, { once: true });
-  // Fallback cleanup in case afterprint doesn't fire
-  setTimeout(cleanup, 2000);
+  if (snapshot || waitForPrint) await finished;
+  else setTimeout(cleanup, 2000);
 }

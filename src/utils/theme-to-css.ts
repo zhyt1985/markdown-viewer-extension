@@ -12,8 +12,10 @@
 
 import themeManager from './theme-manager';
 import { fetchJSON } from './fetch-utils';
+import { readMermaidPreferences } from './mermaid-appearance';
 import type { PlatformAPI, ColorScheme } from '../types/index';
 import type { Theme, LayoutBlockConfig } from '../types/theme';
+import type { RendererThemeConfig } from '../types/render';
 
 /**
  * Content-root selectors. Theme CSS is generated against `#markdown-content`
@@ -1131,93 +1133,80 @@ export function applyThemeCSS(css: string): void {
   document.head.appendChild(styleElement);
 }
 
-/**
- * Load and apply complete theme
- * Platforms only need to call this with themeId - all theme logic is handled internally
- * @param themeId - Theme ID to load
- */
+export interface PreparedTheme {
+  theme: Theme;
+  css: string;
+  renderer: RendererThemeConfig;
+}
+
+/** Load theme resources without changing the active document. */
+export async function prepareTheme(themeId: string): Promise<PreparedTheme> {
+  const platform = getPlatform();
+  let bundle: ResolvedThemeBundle | undefined;
+  if (platform.platform === 'vscode') {
+    await themeManager.initialize();
+    try {
+      bundle = await fetchJSON(platform.resource.getURL(`themes/bundles/${themeId}.json`)) as ResolvedThemeBundle;
+    } catch { /* Older hosts may only have the individual assets. */ }
+  }
+  const theme = bundle ? bundle.theme as unknown as Theme : await themeManager.loadTheme(themeId, { activate: false });
+  const config = theme as unknown as ThemeConfig;
+  const [layoutScheme, colorScheme, tableStyle, codeTheme] = bundle
+    ? [bundle.layoutScheme, bundle.colorScheme, bundle.tableStyle, bundle.codeTheme]
+    : await loadThemeParts(config, platform);
+  let firstLineIndent = 0;
+  const supportsMermaidPreferences = platform.platform === 'desktop' || platform.platform === 'chrome';
+  let mermaid: RendererThemeConfig['mermaid'] = supportsMermaidPreferences ? readMermaidPreferences({}) : undefined;
+  try {
+    if (platform.settings && supportsMermaidPreferences) {
+      const settings = await platform.settings.getAll();
+      firstLineIndent = settings.firstLineIndent;
+      mermaid = readMermaidPreferences(settings);
+    } else if (platform.settings) {
+      firstLineIndent = await platform.settings.get('firstLineIndent');
+    }
+  } catch { /* Use the default indentation. */ }
+  const css = themeToCSS(config, layoutScheme, colorScheme, tableStyle, codeTheme, firstLineIndent);
+  return {
+    theme,
+    css,
+    renderer: {
+      fontFamily: themeManager.buildFontFamily(config.fontScheme.body.fontFamily),
+      // Fixed so rendered diagrams stay aligned with badges and other SVGs.
+      fontSize: 12,
+      diagramStyle: config.diagramStyle || 'normal',
+      colorSchema: themeManager.getThemeCategory(theme.id) === 'dark' ? 'dark' : 'light',
+      ...(mermaid ? { mermaid } : {}),
+    },
+  };
+}
+
+export function applyPreparedTheme({ theme, css, renderer }: PreparedTheme): void {
+  themeManager.setCurrentTheme(theme);
+  applyThemeCSS(css);
+  getPlatform().renderer.setThemeConfig(renderer);
+  const { colorSchema } = renderer;
+  if (typeof document !== 'undefined' && document.documentElement) {
+    const root = document.documentElement;
+    root.classList.toggle('dark', colorSchema === 'dark');
+    root.classList.toggle('light', colorSchema !== 'dark');
+    // Prevent a flash when the workspace opens another reader frame.
+    try {
+      if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('mdv-dark', colorSchema === 'dark' ? '1' : '0');
+    } catch { /* Storage may be disabled. */ }
+  }
+}
+
+/** Load and apply a complete theme through the normal platform entry point. */
 export async function loadAndApplyTheme(themeId: string): Promise<void> {
   try {
-    const platform = getPlatform();
-    const bundleSupported = platform.platform === 'vscode';
-
-    let theme: ThemeConfig;
-    let layoutScheme: LayoutScheme;
-    let colorScheme: ColorScheme;
-    let tableStyle: TableStyleConfig;
-    let codeTheme: CodeThemeConfig;
-
-    if (bundleSupported) {
-      await themeManager.initialize();
-
-      try {
-        const bundle = await fetchJSON(platform.resource.getURL(`themes/bundles/${themeId}.json`)) as ResolvedThemeBundle;
-        theme = bundle.theme;
-        layoutScheme = bundle.layoutScheme;
-        colorScheme = bundle.colorScheme;
-        tableStyle = bundle.tableStyle;
-        codeTheme = bundle.codeTheme;
-        // The bundle theme record is the full registry Theme (id/name included),
-        // while ThemeConfig models the config subset consumed here.
-        themeManager.setCurrentTheme(theme as unknown as Theme);
-      } catch {
-        theme = (await themeManager.loadTheme(themeId)) as unknown as ThemeConfig;
-        [layoutScheme, colorScheme, tableStyle, codeTheme] = await loadThemeParts(theme, platform);
-      }
-    } else {
-      theme = (await themeManager.loadTheme(themeId)) as unknown as ThemeConfig;
-      [layoutScheme, colorScheme, tableStyle, codeTheme] = await loadThemeParts(theme, platform);
-    }
-
-    // Generate and apply CSS
-    let firstLineIndent = 0;
-    try {
-      const settings = platform?.settings;
-      if (settings) {
-        firstLineIndent = await settings.get('firstLineIndent');
-      }
-    } catch { /* use default 0 */ }
-    const css = themeToCSS(theme, layoutScheme, colorScheme, tableStyle, codeTheme, firstLineIndent);
-    applyThemeCSS(css);
-    
-    // Set renderer theme config for diagrams (Mermaid, Graphviz, etc.)
-    const fontFamily = themeManager.buildFontFamily(theme.fontScheme.body.fontFamily);
-    // Diagram font size is intentionally FIXED and decoupled from the theme
-    // body font size: external SVGs (e.g. shields.io badges) render with their
-    // own fixed internal sizes, so a body-driven diagram font would break row
-    // height consistency (a 16pt body made diagrams and badges visually
-    // incompatible; badges only line up with PNGs at 12pt).
-    const fontSize = 12;
-    const diagramStyle = theme.diagramStyle || 'normal';
-    // Derive colorSchema from the theme's registry category. Dark presets live
-    // under the 'dark' category so downstream renderers (mermaid, vega, dot,
-    // infographic) can switch to dark styling. Mirrors the slidev mechanism.
-    const category = theme.id ? themeManager.getThemeCategory(theme.id) : null;
-    const colorSchema: 'light' | 'dark' = category === 'dark' ? 'dark' : 'light';
-    platform.renderer.setThemeConfig({ fontFamily, fontSize, diagramStyle, colorSchema });
-
-    // Toggle a root-level class so frame CSS (toolbar, TOC, scrollbars) can
-    // follow the theme's color scheme. Mirrors the slidev-shell mechanism.
-    // Guarded for non-DOM contexts (e.g. worker bootstraps that import this
-    // module path transitively).
-    if (typeof document !== 'undefined' && document.documentElement) {
-      const root = document.documentElement;
-      root.classList.toggle('dark', colorSchema === 'dark');
-      root.classList.toggle('light', colorSchema !== 'dark');
-      // Persist the scheme so the workspace outer page (same origin) can
-      // read it synchronously via an inline preload script before CSS
-      // parses — prevents a white flash during iframe navigation.
-      try {
-        if (typeof sessionStorage !== 'undefined') {
-          sessionStorage.setItem('mdv-dark', colorSchema === 'dark' ? '1' : '0');
-        }
-      } catch { /* storage disabled */ }
-    }
+    applyPreparedTheme(await prepareTheme(themeId));
   } catch (error) {
     console.error('[Theme] Error loading theme:', error);
     throw error;
   }
 }
+
 
 async function loadThemeParts(
   theme: ThemeConfig,

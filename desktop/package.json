@@ -6,7 +6,8 @@
   "scripts": {
     "start": "electron ../dist/desktop/app",
     "package": "node package.js",
-    "prepare:macos-release": "node scripts/prepare-macos-release.js"
+    "prepare:macos-release": "node scripts/prepare-macos-release.js",
+    "package:windows-installer": "node scripts/package-windows-installer.js"
   },
   "devDependencies": {
     "@codemirror/commands": "6.11.1",

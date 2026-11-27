@@ -218,6 +218,7 @@ export {
 export type {
   LayoutConfig,
   ToolbarManagerOptions,
+  ToolbarExportSnapshot,
   GenerateToolbarHTMLOptions,
   ToolbarManagerInstance,
 } from './toolbar';

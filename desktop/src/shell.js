@@ -79,7 +79,8 @@
     popover.hidden = false; button.setAttribute('aria-expanded', 'true');
     const rect = button.getBoundingClientRect();
     popover.style.left = `${Math.max(8, Math.min(position?.x??rect.left, innerWidth - popover.offsetWidth - 8))}px`;
-    popover.style.top = `${Math.max(8,Math.min(position?.y??(rect.bottom+5), innerHeight - popover.offsetHeight - 8))}px`;
+    const top = name === 'statistics' ? rect.top - popover.offsetHeight - 5 : rect.bottom + 5;
+    popover.style.top = `${Math.max(8,Math.min(position?.y??top, innerHeight - popover.offsetHeight - 8))}px`;
     popover.querySelector('[data-shell-menu]:not([hidden]) button:not([hidden]):not(:disabled)')?.focus({ preventScroll: true });
   }
   function tabMenu(tab,position) {
@@ -291,6 +292,7 @@
     'tab-close-all':()=>api().closeTabs('all',contextTabId),
     'file-menu':button => menu('file',button), 'view-menu':button => menu('view',button), 'document-menu':button => menu('document',button),
     'reading-menu':button => menu('reading', button),
+    'statistics-menu':button => menu('statistics', button),
     'reading-zoom-in':() => changeZoom(1),
     'reading-zoom-out':() => changeZoom(-1),
     'reading-zoom-reset':() => changeZoom(0),
@@ -325,8 +327,11 @@
     'quick-open':quick,
     'resource-folders': () => dialog('resource-folders-dialog'),
     'document-assets': () => { dialog('asset-dialog'); void api().loadAssets(); },
+    'document-theme': button => api().openDocumentThemes(button),
+    'mermaid-appearance': button => api().openMermaidAppearance(button),
     export:() => {
-      const current = api().state().document; if (!current) return;
+      const state = api().state(), current = state.document;
+      if (!current || state.themePreview) return;
       document.getElementById('export-source').textContent = `${uiFilename(current)}${current.dirty ? ui(" · 包含未保存的编辑稿") : ''}`;
       if (current.slidev) format = 'pdf';
       syncExportChoices(current);
@@ -335,6 +340,10 @@
   };
   function syncExportChoices(current) {
     const slide = Boolean(current?.slidev);
+    const theme = document.getElementById('export-theme');
+    const themeId = current && !slide ? api().documentThemeId() : null;
+    theme.hidden = !themeId;
+    if (themeId) bindUi(theme, api().documentThemeMode() === 'system' ? '文档主题 · {0}（跟随系统）' : '文档主题 · {0}', api().themeLabel(themeId));
     document.querySelectorAll('[data-export-format]').forEach(item => {
       item.hidden = slide && item.dataset.exportFormat !== 'pdf';
       item.setAttribute('aria-pressed', String(item.dataset.exportFormat === format));
@@ -354,7 +363,7 @@
     }
     // The document controller may disable the clicked item before this event bubbles.
     // Consume the menu selection even in that state, so the next open doesn't toggle it closed.
-    if (button && popover.contains(button)) closeMenu(Boolean(button.closest('[data-shell-menu="reading"]')));
+    if (button && popover.contains(button)) closeMenu(Boolean(button.closest('[data-shell-menu="reading"], #document-statistics-panel')));
     if (!button || button.disabled) { if (!popover.contains(event.target)) closeMenu(); return; }
     if (button.hasAttribute('data-shell-close')) { button.closest('dialog').close(); return; }
     if (button.dataset.exportFormat) { format = button.dataset.exportFormat; syncExportChoices(api().state().document); return; }
@@ -428,6 +437,8 @@
     if (!api().state().document?.readOnly && viewer.documentMode() === 'split' && app.dataset.mode !== visibleMode('split')) viewer.reflowReader(sync);
   });
   document.addEventListener('desktop:changed',()=>{
+    if (api().state().busy && !document.getElementById('document-statistics-panel').hidden) closeMenu();
+    if (document.getElementById('export-dialog').open) syncExportChoices(api().state().document);
     if (readerContext && (!readerContextReady() || api().state().document !== readerContext.selected
         || !readerContext.element.isConnected)) closeMenu();
     if(!popover.hidden&&!popover.querySelector('[data-shell-menu="tabs"]').hidden){

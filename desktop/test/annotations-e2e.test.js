@@ -44,7 +44,7 @@ test('desktop annotations preserve exact selections, portable files and document
   };
   const tab = name => page.locator('.tab-open', { hasText: name });
   const mark = () => page.locator('#markdown-content mark[data-desktop-remark]');
-  const select = async (occurrence = 0, across = false) => {
+  const select = async (occurrence = 0, across = false, expectPopup = true) => {
     await page.evaluate(({ occurrence, across }) => {
       const content = document.getElementById('markdown-content');
       const [paragraph, next] = content.querySelectorAll('p');
@@ -70,7 +70,7 @@ test('desktop annotations preserve exact selections, portable files and document
       selection.addRange(range);
       content.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
     }, { occurrence, across });
-    await page.locator('#annotation-toolbar').waitFor({ state: 'visible' });
+    await page.locator('#annotation-toolbar').waitFor({ state: expectPopup ? 'visible' : 'hidden' });
   };
   const add = async (color, note, count) => {
     await page.click(`#annotation-toolbar [data-annotation-color="${color}"]`);
@@ -84,6 +84,28 @@ test('desktop annotations preserve exact selections, portable files and document
     await pick(first, 'open');
     await openFile(page);
     await waitAnnotations(0);
+
+    await t.test('the popup can be turned off while the selection stays available for manual annotation', async () => {
+      await page.click('#annotations-open');
+      await page.locator('#annotation-display summary').click();
+      const toggle = page.locator('#annotation-show-on-selection');
+      const toolbar = page.locator('#annotation-toolbar');
+      await toggle.uncheck();
+      await page.waitForFunction(() => !document.getElementById('annotation-show-on-selection').disabled);
+      assert.equal(await page.evaluate(async () => (await window.desktop.preferences('get')).annotations.showOnSelection), false);
+      await select(0, false, false);
+      assert.equal(await toolbar.isHidden(), true);
+      assert.equal(await page.evaluate(() => window.getSelection().toString()), '重复文字');
+      await page.click('#annotation-select');
+      await toolbar.waitFor({ state: 'visible' });
+      await page.click('#annotation-cancel');
+      await toggle.check();
+      await page.waitForFunction(() => !document.getElementById('annotation-show-on-selection').disabled);
+      await select();
+      await toolbar.waitFor({ state: 'visible' });
+      await page.click('#annotation-cancel');
+      await page.locator('#annotation-display summary').click();
+    });
 
     await t.test('different occurrences of the same quote and a multi-block selection are annotated independently', async () => {
       await select(1);

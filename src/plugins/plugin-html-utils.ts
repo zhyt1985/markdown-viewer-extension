@@ -6,6 +6,7 @@
 import type { PluginRenderResult, UnifiedRenderResult } from '../types/index';
 import { registerDiagramExport } from '../ui/diagram-export-registry';
 import { recordRenderDiagnostic } from '../core/render-diagnostics';
+import { trackMermaidFigure } from '../ui/mermaid-figures';
 
 /**
  * Convert unified plugin render result to HTML string
@@ -220,7 +221,7 @@ export function replacePlaceholderWithImageUrl(
  * @param isInline - Whether to render inline or block
  * @param expectedSourceHash - Source hash to validate against placeholder (prevents race conditions)
  */
-export function replacePlaceholderWithImage(id: string, result: PluginRenderResult, pluginType: string, isInline: boolean, expectedSourceHash: string): void {
+export function replacePlaceholderWithImage(id: string, result: PluginRenderResult, pluginType: string, isInline: boolean, expectedSourceHash: string, contentSource?: string): void {
   const placeholder = document.getElementById(id);
   if (placeholder) {
     // Preserve source hash from placeholder for DOM diff matching
@@ -284,6 +285,7 @@ export function replacePlaceholderWithImage(id: string, result: PluginRenderResu
         element.setAttribute('data-block-id', id);
       }
       placeholder.replaceWith(element);
+      if (pluginType === 'mermaid' && contentSource) trackMermaidFigure(element, contentSource, result);
     } else {
       // createPluginResultElement rejects results it cannot render (e.g. a missing
       // base64 payload). Removing the placeholder then leaves a gap with no other
@@ -306,7 +308,7 @@ export function replacePlaceholderWithImage(id: string, result: PluginRenderResu
         pluginType,
         svg: result.svg,
         drawioXml: result.drawioXml,
-      });
+      }, element);
     }
   }
 }

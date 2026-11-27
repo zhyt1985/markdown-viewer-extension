@@ -247,6 +247,7 @@ class DocxExporter {
     filename = 'document.docx',
     onProgress: DOCXProgressCallback | null = null
   ): Promise<DOCXExportResult> {
+    const appliedTheme = globalThis.platform?.platform === 'chrome' ? themeManager.getCurrentTheme()?.id : undefined;
     try {
       // Platforms that cannot read local files may need the user's help before
       // the first image is embedded (see PlatformAPI.prepareLocalResourceAccess).
@@ -299,7 +300,7 @@ class DocxExporter {
         this.diagramLayout = DEFAULT_SETTINGS.diagramLayout;
       }
 
-      const selectedThemeId = await themeManager.loadSelectedTheme();
+      const selectedThemeId = appliedTheme ?? await themeManager.loadSelectedTheme();
       this.themeStyles = await loadThemeForDOCX(selectedThemeId);
       if (!this.themeStyles) {
         throw new Error('Failed to load DOCX theme');

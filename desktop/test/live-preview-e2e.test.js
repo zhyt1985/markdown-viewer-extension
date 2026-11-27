@@ -42,7 +42,30 @@ test('live preview and bidirectional source mapping preserve current revisions a
   };
   try {
     await ready();await app.evaluate(({dialog},files)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:files});dialog.showMessageBox=async()=>({response:0});},[a,b]);
-    await openFile(page);await ready();await page.locator('[data-shell-mode="split"]').click();
+    await openFile(page);await ready();
+    await t.test('double-clicking text in reading mode only selects it',async()=>{
+      await page.waitForFunction(()=>!document.getElementById('annotation-show-on-selection').disabled);
+      await page.locator('#markdown-content h1').dblclick({ position:{x:15,y:15} });
+      assert.equal(await page.locator('#desktop-app').getAttribute('data-mode'),'reading');
+      assert.ok(await page.evaluate(()=>window.getSelection().toString().trim()));
+      assert.equal(await page.locator('#annotation-toolbar').isHidden(),true);
+    });
+    await t.test('source selection is distinct from the active line in both appearances',async()=>{
+      await page.locator('[data-shell-mode="source"]').click();
+      const colors=[];
+      for(const appearance of ['light','dark']){
+        await openSettings(page);await page.selectOption('#appearance',appearance);await closeDialogs(page);
+        await page.locator('#markdown-editor').focus();
+        await page.keyboard.press('ControlOrMeta+a');
+        const marker=page.locator('.cm-selectionBackground').first();
+        await marker.waitFor();
+        colors.push(await marker.evaluate(node=>getComputedStyle(node).backgroundColor));
+        assert.notEqual(colors.at(-1),await page.locator('.cm-activeLine').evaluate(node=>getComputedStyle(node).backgroundColor));
+      }
+      assert.notEqual(...colors);
+      await openSettings(page);await page.selectOption('#appearance','light');await closeDialogs(page);
+    });
+    await page.locator('[data-shell-mode="split"]').click();
     await t.test('debounces typing without writing the source and waits for composition to finish',async()=>{
       await edit('# 自动更新一');assert.equal(await page.locator('#pdf').isDisabled(),true);
       await edit('# 自动更新二');await settled();assert.equal(await page.locator('#markdown-content h1').innerText(),'自动更新二');

@@ -1,4 +1,11 @@
 {
+  "document_theme_mode": { "message": "Tryb motywu" },
+  "document_theme_fixed": { "message": "Stały motyw" },
+  "document_theme_system": { "message": "Zgodnie z systemem" },
+  "document_theme_light": { "message": "Jasny motyw dokumentu" },
+  "document_theme_dark": { "message": "Ciemny motyw dokumentu" },
+  "document_theme_apply": { "message": "Zastosuj" },
+  "document_theme_preview": { "message": "Podgląd motywu" },
   "about": {
     "message": "O aplikacji",
     "description": "Menu item for about"

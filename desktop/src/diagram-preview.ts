@@ -72,7 +72,9 @@ export function setupDiagramPreview(containers:HTMLElement[],resolve:(image:HTML
     bindUiAttribute(document.getElementById('diagram-close')!, 'aria-label', isImage ? '关闭图片预览' : '关闭图表预览');
     bindUiAttribute(viewport, 'aria-label', isImage ? '图片视图，可滚轮缩放和拖动' : '图表视图，可滚轮缩放和拖动');
     const asset=resolve(source);ownedURL=asset.vector?URL.createObjectURL(new Blob([intrinsicSVG(asset.source)],{type:'image/svg+xml'})):null;
-    bindUi(status, asset.vector ? "矢量图 · 可放大查看细节" : "原始清晰度图像");
+    const appearanceNote = source.getAttribute('aria-description');
+    if (appearanceNote) status.textContent = appearanceNote;
+    else bindUi(status, asset.vector ? "矢量图 · 可放大查看细节" : "原始清晰度图像");
     image.alt=source.alt||ui("图表");image.style.opacity='0';bindUi(label, "加载中…");
     image.onload=()=>{
       if(!dialog.open)return;

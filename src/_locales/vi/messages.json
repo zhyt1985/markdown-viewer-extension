@@ -1,4 +1,11 @@
 {
+  "document_theme_mode": { "message": "Chế độ giao diện" },
+  "document_theme_fixed": { "message": "Giao diện cố định" },
+  "document_theme_system": { "message": "Theo hệ thống" },
+  "document_theme_light": { "message": "Giao diện sáng của tài liệu" },
+  "document_theme_dark": { "message": "Giao diện tối của tài liệu" },
+  "document_theme_apply": { "message": "Áp dụng" },
+  "document_theme_preview": { "message": "Xem trước giao diện" },
   "about": {
     "message": "Giới thiệu",
     "description": "Menu item for about"

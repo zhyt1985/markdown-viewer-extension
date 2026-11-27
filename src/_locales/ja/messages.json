@@ -1,4 +1,11 @@
 {
+  "document_theme_mode": { "message": "テーマモード" },
+  "document_theme_fixed": { "message": "固定テーマ" },
+  "document_theme_system": { "message": "システムに従う" },
+  "document_theme_light": { "message": "文書のライトテーマ" },
+  "document_theme_dark": { "message": "文書のダークテーマ" },
+  "document_theme_apply": { "message": "適用" },
+  "document_theme_preview": { "message": "テーマをプレビュー中" },
   "about": {
     "message": "について",
     "description": "Menu item for about"

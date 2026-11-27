@@ -791,7 +791,7 @@ export async function loadThemeForDOCX(themeId: string): Promise<DOCXThemeStyles
     await themeManager.initialize();
     
     // Load theme preset
-    const theme = (await themeManager.loadTheme(themeId)) as unknown as ThemeConfig & { colorScheme: string };
+    const theme = (await themeManager.loadTheme(themeId, { activate: false })) as unknown as ThemeConfig & { colorScheme: string };
 
     // Get platform for resource loading
     const platform = globalThis.platform as { 

@@ -68,5 +68,18 @@ test('local chapters, visit history and SUMMARY navigate real scoped documents',
       assert.equal(await page.locator('.book-entry').count(),0);assert.equal(await page.locator('#markdown-content h1').innerText(),'A');await fs.rename(summary+'.held',summary);
       const denied=await page.evaluate(()=>{const doc=window.desktopApp.state().document;return window.desktop.openLocalLink({documentId:doc.documentId,documentVersion:doc.documentVersion,href:'A.md',fromSummary:true,summaryScope:'forged'}).then(()=>false,()=>true);});assert.equal(denied,true);
     });
+    await t.test('a nearer SUMMARY inside the workspace resolves links from its own folder',async()=>{
+      const chapters=path.join(workspace,'chapters');
+      await fs.writeFile(path.join(chapters,'SUMMARY.md'),'- [本地章节](C.md)\n- [另一章](D.md)');
+      await fs.writeFile(path.join(chapters,'D.md'),'# D');
+      await page.locator('.tab-open',{hasText:'C.md'}).click();await ready();
+      await page.locator('.book-entry',{hasText:'本地章节'}).waitFor();
+      assert.equal(await page.locator('.book-entry[aria-current="page"]').innerText(),'本地章节');
+      await page.click('#book-next');await ready();
+      assert.equal(await page.locator('#markdown-content h1').innerText(),'D');
+      await documentMenu(page,'#open-summary');await ready();
+      assert.equal(await page.locator('#markdown-content li').count(),2);
+      assert.equal(await page.locator('#markdown-content a').first().innerText(),'本地章节');
+    });
   }finally{await app.close();}
 });

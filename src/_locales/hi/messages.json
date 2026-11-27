@@ -1,4 +1,11 @@
 {
+  "document_theme_mode": { "message": "थीम मोड" },
+  "document_theme_fixed": { "message": "स्थिर थीम" },
+  "document_theme_system": { "message": "सिस्टम का अनुसरण करें" },
+  "document_theme_light": { "message": "दस्तावेज़ की हल्की थीम" },
+  "document_theme_dark": { "message": "दस्तावेज़ की गहरी थीम" },
+  "document_theme_apply": { "message": "लागू करें" },
+  "document_theme_preview": { "message": "थीम का पूर्वावलोकन" },
   "about": {
     "message": "के बारे में",
     "description": "Menu item for about"

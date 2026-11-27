@@ -8,6 +8,7 @@
 import type { ServiceChannel } from '../messaging/channels/service-channel';
 import type { RendererThemeConfig } from '../types/render';
 import type { SimpleCacheStats } from '../types/cache';
+import { mermaidCacheIdentity } from '../utils/mermaid-appearance';
 
 // ============================================================================
 // Types
@@ -86,6 +87,8 @@ export class CacheService {
       const colorSchema = themeConfig.colorSchema || '';
       keyContent = `${content}_font:${fontFamily}_size:${fontSize}_style:${diagramStyle}_schema:${colorSchema}`;
     }
+    const mermaidKey = type === 'MERMAID_PNG' ? mermaidCacheIdentity(themeConfig) : undefined;
+    if (mermaidKey) keyContent = JSON.stringify([keyContent, mermaidKey]);
     
     const hash = await this.calculateHash(keyContent);
     return `${hash}_${type}`;

@@ -119,7 +119,7 @@ export function checkSettingsSchema() {
   const hitAllowlist = new Set();
 
   function checkFile(absPath) {
-    const rel = path.relative(projectRoot, absPath);
+    const rel = path.relative(projectRoot, absPath).split(path.sep).join('/');
     const lines = fs.readFileSync(absPath, 'utf8').split('\n');
     lines.forEach((line, i) => {
       if (isTypeAnnotation(line)) return;

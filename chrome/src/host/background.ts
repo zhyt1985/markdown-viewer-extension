@@ -7,6 +7,9 @@
 import CacheStorage from '../../../src/utils/cache-storage';
 import { toSimpleCacheStats } from '../../../src/utils/cache-stats';
 import { RenderTarget } from '../../../src/messaging/routing';
+import { documentThemeKeys, documentThemeScheme, readDocumentThemePreferences } from '../../../src/utils/document-theme';
+import { mermaidSettingsKeys } from '../../../src/utils/mermaid-appearance';
+import { normalizeSetting } from '../../../src/types/settings';
 import {
   getFileChangeTracker,
   getFileCheckAlarmName,
@@ -261,6 +264,7 @@ async function handleStorageGetEnvelope(
   }
 }
 
+let storageWrites = Promise.resolve();
 async function handleStorageSetEnvelope(
   message: { id: string; type: string; payload: unknown },
   sendResponse: (response: unknown) => void
@@ -269,11 +273,36 @@ async function handleStorageSetEnvelope(
     const payload = (message.payload || {}) as { items?: Record<string, unknown> };
     const items = payload.items || {};
 
-    await new Promise<void>((resolve) => {
-      chrome.storage.local.set(items, () => {
-        resolve();
-      });
+    const write = storageWrites.then(async () => {
+      if ('documentThemePreferences' in items) {
+        const input = items.documentThemePreferences as Parameters<typeof readDocumentThemePreferences>[0];
+        const prefs = readDocumentThemePreferences(input);
+        if (!input || documentThemeKeys.some(key => input[key] !== prefs[key])
+            || !documentThemeScheme(prefs.themeId) || documentThemeScheme(prefs.lightThemeId) !== 'light'
+            || documentThemeScheme(prefs.darkThemeId) !== 'dark') throw Error('Unsupported document theme preferences');
+        const current = (await chrome.storage.local.get('markdownViewerSettings')).markdownViewerSettings;
+        await chrome.storage.local.set({
+          markdownViewerSettings: { ...(current as object || {}), ...prefs },
+          selectedTheme: prefs.themeId,
+        });
+      } else if ('markdownViewerSettingsPatch' in items) {
+        const patch = items.markdownViewerSettingsPatch;
+        if (!patch || typeof patch !== 'object' || Array.isArray(patch)
+            || documentThemeKeys.some(key => key in patch)) throw Error('Invalid document settings patch');
+        const settingsPatch = patch as Record<string, unknown>;
+        for (const key of mermaidSettingsKeys) {
+          if (Object.prototype.hasOwnProperty.call(settingsPatch, key) && normalizeSetting(key, settingsPatch[key]) !== settingsPatch[key]) {
+            throw Error('Invalid Mermaid appearance preference');
+          }
+        }
+        const current = (await chrome.storage.local.get('markdownViewerSettings')).markdownViewerSettings;
+        await chrome.storage.local.set({ markdownViewerSettings: { ...(current as object || {}), ...patch } });
+      } else {
+        await chrome.storage.local.set(items);
+      }
     });
+    storageWrites = write.catch(() => {});
+    await write;
 
     sendResponseEnvelope(message.id, sendResponse, { ok: true, data: { success: true } });
   } catch (error) {

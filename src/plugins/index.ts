@@ -165,7 +165,7 @@ export function registerRemarkPlugins(
                   const renderResult = await renderer.render(plugin.type, processedCode);
                   
                   if (renderResult) {
-                    replacePlaceholderWithImage(id, renderResult, plugin.type, isInline, sourceHash as string);
+                    replacePlaceholderWithImage(id, renderResult, plugin.type, isInline, sourceHash as string, processedCode);
                     // Sync rendered content back to in-memory cache
                     // This ensures block moves don't lose rendered diagrams
                     syncBlockHtmlFromDOM(id);

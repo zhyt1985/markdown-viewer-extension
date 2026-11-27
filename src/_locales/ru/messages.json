@@ -1,4 +1,11 @@
 {
+  "document_theme_mode": { "message": "Режим темы" },
+  "document_theme_fixed": { "message": "Фиксированная тема" },
+  "document_theme_system": { "message": "Как в системе" },
+  "document_theme_light": { "message": "Светлая тема документа" },
+  "document_theme_dark": { "message": "Тёмная тема документа" },
+  "document_theme_apply": { "message": "Применить" },
+  "document_theme_preview": { "message": "Предпросмотр темы" },
   "about": {
     "message": "О приложении",
     "description": "Menu item for about"

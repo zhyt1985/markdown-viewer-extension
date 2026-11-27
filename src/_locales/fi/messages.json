@@ -1,4 +1,11 @@
 {
+  "document_theme_mode": { "message": "Teematila" },
+  "document_theme_fixed": { "message": "Kiinteä teema" },
+  "document_theme_system": { "message": "Seuraa järjestelmää" },
+  "document_theme_light": { "message": "Asiakirjan vaalea teema" },
+  "document_theme_dark": { "message": "Asiakirjan tumma teema" },
+  "document_theme_apply": { "message": "Käytä" },
+  "document_theme_preview": { "message": "Teeman esikatselu" },
   "about": {
     "message": "Tietoja",
     "description": "Menu item for about"

@@ -47,18 +47,28 @@ await build({
     'text-codecs': path.join(here, 'src/text-codecs.cjs'), 'annotation-data': path.join(here, 'src/annotation-data.ts'),
     'desktop-locale': path.join(here, 'src/desktop-locale.ts'),
     'document-types': path.join(here, 'src/document-types.cjs'),
+    'document-theme': path.join(root, 'src/utils/document-theme.ts'),
+    'mermaid-appearance': path.join(root, 'src/utils/mermaid-appearance.ts'),
   },
   outdir: output, outExtension: { '.js': '.cjs' }, bundle: true, platform: 'node', format: 'cjs', target: ['node22'], minify: true,
 });
 // Replace the prototype CLI bundle; it must not survive in the desktop artifact.
 await fs.rm(path.join(output, 'assets/browser-renderer.js'), { force: true });
 await build({
-  entryPoints: { 'desktop-editor': path.join(here, 'src/editor.ts'), 'desktop-viewer': path.join(here, 'src/viewer.ts'), 'desktop-annotations': path.join(here, 'src/annotations.ts'), 'render-host': path.join(here, 'src/render-host.ts') }, outdir: path.join(output, 'assets'),
+  entryPoints: { 'desktop-editor': path.join(here, 'src/editor.ts'), 'desktop-viewer': path.join(here, 'src/viewer.ts'), 'desktop-annotations': path.join(here, 'src/annotations.ts'),
+    'render-host': path.join(here, 'src/render-host.ts') }, outdir: path.join(output, 'assets'),
   bundle: true, format: 'iife', platform: 'browser', target: ['chrome120'], minify: true,
   define: { 'process.env.NODE_ENV': '"production"', MV_PLATFORM: '"desktop"', MV_RUNTIME: '"webview"', global: 'globalThis' },
   inject: [path.join(root, 'scripts/buffer-shim.js')],
   loader: { '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl' },
   external: ['web-worker'], plugins: [dagreShimPlugin],
+});
+await build({
+  entryPoints: [path.join(here, 'src/document-statistics-worker.ts')],
+  outfile: path.join(output, 'assets/document-statistics-worker.js'),
+  bundle: true, format: 'iife', platform: 'browser', target: ['chrome120'], minify: true,
+  // Use the parser's DOM-free character entity decoder in the worker.
+  conditions: ['worker'],
 });
 await build({ entryPoints: [path.join(root, 'src/ui/styles.css')], outfile: path.join(output, 'assets/styles.css'),
   bundle: true, minify: true, loader: { '.woff': 'dataurl', '.woff2': 'dataurl', '.ttf': 'dataurl', '.eot': 'dataurl' } });

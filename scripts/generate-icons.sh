@@ -42,6 +42,10 @@ rsvg-convert -w 16 -h 16 "$SVG_FILE" -o icons/icon16.png
 rsvg-convert -w 48 -h 48 "$SVG_FILE" -o icons/icon48.png
 rsvg-convert -w 128 -h 128 "$SVG_FILE" -o icons/icon128.png
 
+echo "-> Windows desktop icon..."
+rsvg-convert -w 256 -h 256 "$SVG_FILE" | \
+    magick - -define icon:auto-resize=256,128,64,48,32,24,16 icons/icon.ico
+
 # ============================================
 # Android App Icons (mipmap) - with padding
 # ============================================

@@ -126,13 +126,14 @@ export class RendererService {
    * Apply theme configuration to render host if dirty
    */
   private async applyThemeIfNeeded(): Promise<void> {
-    if (!this.themeConfig || !this.themeDirty) {
+    const config = this.themeConfig;
+    if (!config || !this.themeDirty) {
       return;
     }
     const host = this.getHost();
     await host.ensureReady();
-    await host.send('SET_THEME_CONFIG', { config: this.themeConfig }, 300000);
-    this.themeDirty = false;
+    await host.send('SET_THEME_CONFIG', { config }, 300000);
+    if (config === this.themeConfig) this.themeDirty = false;
   }
 
   /**
@@ -143,44 +144,26 @@ export class RendererService {
    */
   async render(
     type: string,
-    input: string | object
+    input: string | object,
+    override?: RendererThemeConfig,
   ): Promise<RenderResult> {
-    // Generate cache key
-    const inputString = typeof input === 'string' ? input : JSON.stringify(input);
+    // A theme change during a cache lookup must not change the result stored under this key.
+    const current = override ?? this.themeConfig;
+    const themeConfig = current && { ...current, ...(current.mermaid ? { mermaid: { ...current.mermaid } } : {}) };
+    const request = { renderType: type, input, themeConfig };
     const cacheType = `${type.toUpperCase()}_PNG`;
-    
-    // Check cache first
-    if (this.cache) {
-      const cacheKey = await this.cache.generateKey(inputString, cacheType, this.themeConfig);
+    const inputString = typeof input === 'string' ? input : JSON.stringify(input);
+    const cacheKey = await this.cache?.generateKey(inputString, cacheType, themeConfig);
+    if (cacheKey && this.cache) {
       const cached = await this.cache.get(cacheKey);
-      if (cached) {
-        return cached as RenderResult;
-      }
-      
-      // Apply theme if needed
-      await this.applyThemeForRender();
-      
-      // Render via host
-      const result = await this.sendToHost<RenderResult>('RENDER_DIAGRAM', {
-        renderType: type,
-        input,
-        themeConfig: this.themeConfig
-      }, 60000);
-      
-      // Cache the result asynchronously (don't wait)
-      this.cache.set(cacheKey, result, cacheType).catch(() => {});
-      
-      return result;
+      if (cached) return cached as RenderResult;
     }
-    
-    // No cache - render directly
     await this.applyThemeForRender();
-    
-    return this.sendToHost<RenderResult>('RENDER_DIAGRAM', {
-      renderType: type,
-      input,
-      themeConfig: this.themeConfig
-    }, 60000);
+    const result = await this.sendToHost<RenderResult>('RENDER_DIAGRAM', request, 60000);
+    if (cacheKey && this.cache && (type !== 'mermaid' || (result?.success !== false && !result?.error && result?.base64))) {
+      this.cache.set(cacheKey, result, cacheType).catch(() => {});
+    }
+    return result;
   }
 
   /**

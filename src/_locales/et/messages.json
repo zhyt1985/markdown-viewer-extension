@@ -1,4 +1,11 @@
 {
+  "document_theme_mode": { "message": "Teemarežiim" },
+  "document_theme_fixed": { "message": "Fikseeritud teema" },
+  "document_theme_system": { "message": "Järgi süsteemi" },
+  "document_theme_light": { "message": "Hele dokumenditeema" },
+  "document_theme_dark": { "message": "Tume dokumenditeema" },
+  "document_theme_apply": { "message": "Rakenda" },
+  "document_theme_preview": { "message": "Teema eelvaade" },
   "about": {
     "message": "Teave",
     "description": "Menu item for about"

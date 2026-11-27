@@ -8,6 +8,7 @@ export interface ExportMenuOptions {
   onSaveFile?: () => void | Promise<void>;
   onPrint?: () => void | Promise<void>;
   getPrintDisabledTitle?: () => string | null;
+  getThemeLabel?: () => string;
   menuClassName?: string;
   rightAligned?: boolean;
   rightMargin?: number;
@@ -35,6 +36,7 @@ export function createExportMenu(options: ExportMenuOptions): ExportMenu {
   function show(anchor?: HTMLElement, x?: number, y?: number): void {
     current?.hide();
     const printDisabledTitle = options.getPrintDisabledTitle?.() || null;
+    const theme = options.getThemeLabel?.();
     current = showActionMenu({
       anchor,
       x,
@@ -44,6 +46,7 @@ export function createExportMenu(options: ExportMenuOptions): ExportMenu {
       rightMargin: options.rightMargin,
       container: options.container,
       items: [
+        ...(theme ? [{ label: translate('settings_theme_label') + ' · ' + theme, disabled: true }] : []),
         {
           label: translate('export_menu_export_docx'),
           onSelect: async () => {

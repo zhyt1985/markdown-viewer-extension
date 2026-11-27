@@ -1,4 +1,11 @@
 {
+  "document_theme_mode": { "message": "Modo do tema" },
+  "document_theme_fixed": { "message": "Tema fixo" },
+  "document_theme_system": { "message": "Seguir o sistema" },
+  "document_theme_light": { "message": "Tema claro do documento" },
+  "document_theme_dark": { "message": "Tema escuro do documento" },
+  "document_theme_apply": { "message": "Aplicar" },
+  "document_theme_preview": { "message": "Prévia do tema" },
   "about": {
     "message": "Sobre",
     "description": "Menu item for about"

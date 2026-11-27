@@ -19,6 +19,7 @@ import {
   type HeadingInfo,
 } from '../markdown-processor';
 import { escapePipesInTableCodeSpans } from '../../utils/markdown-table-code';
+import { resetMermaidFigures } from '../../ui/mermaid-figures';
 
 import {
   MarkdownDocument,
@@ -194,6 +195,7 @@ export async function renderMarkdownDocument(options: RenderMarkdownOptions): Pr
   if (isFirstRender && clearContainer) {
     // Reset document for fresh render
     resetDocument();
+    resetMermaidFigures(container);
     container.innerHTML = '';
   }
   

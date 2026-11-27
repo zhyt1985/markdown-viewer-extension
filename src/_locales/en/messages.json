@@ -1,4 +1,11 @@
 {
+  "document_theme_mode": { "message": "Theme mode" },
+  "document_theme_fixed": { "message": "Fixed theme" },
+  "document_theme_system": { "message": "Follow system" },
+  "document_theme_light": { "message": "Light document theme" },
+  "document_theme_dark": { "message": "Dark document theme" },
+  "document_theme_apply": { "message": "Apply" },
+  "document_theme_preview": { "message": "Previewing theme" },
   "about": {
     "message": "About",
     "description": "Menu item for about"

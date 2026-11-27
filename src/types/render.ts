@@ -1,3 +1,5 @@
+import type { MermaidAppearance, MermaidPreferences } from '../utils/mermaid-appearance';
+
 /**
  * Render Type Definitions
  * Types for rendering system (diagrams, charts, SVG, etc.)
@@ -21,6 +23,8 @@ export interface RenderResult {
   svg?: string;
   /** Intermediate DrawIO XML (for PlantUML renderer) */
   drawioXml?: string;
+  mermaidAppearance?: MermaidAppearance;
+  mermaidPreferences?: MermaidPreferences;
 }
 
 // =============================================================================
@@ -80,4 +84,5 @@ export interface RendererThemeConfig {
   fontUrl?: string;
   /** Theme color scheme — drives Mermaid dark/light theme selection */
   colorSchema?: 'light' | 'dark' | 'both';
+  mermaid?: MermaidPreferences;
 }
