@@ -477,3 +477,24 @@ Word 实际粘贴 PNG、Excel 实际粘贴表格及 Alpha 13 共有数据升级/
 ### 2026-11-18 Windows 实际软件补验
 
 提交 `60663bd` 后，使用测试副本完成 Word 原生公式键盘编辑、另存和重开，2 个公式及 2 张表保留。WPS 12.1.0.29690 的 DOCX/XLSX 文档接口编辑保存重开通过，页面显示核对通过；表格修改为 `84`，`007`、公式样文本及合并范围保留。WPS PDF 抽查 7 页文档首尾页，公式、时序图、第 120 行和文末标记完整可见。详见 [实际软件补验](WINDOWS_X64_ACCEPTANCE.zh-CN.md#2026-11-18-实际软件补验)。本轮未修改应用代码。
+
+### 2026-11-27 macOS Beta 1 合并复验
+
+在 Apple M3 Pro、macOS 26.7.1（25G241）、Electron 45.2.2 上验证合并提交 `90c1167`。macOS arm64 构建、打包及严格签名校验通过。项目源码类型检查为 0 错误。打包全量回归 **229/229 通过**，包含 Alpha 39 → Beta 1 → Alpha 39 的隔离配置恢复和回退。合并前后两个 Beta 1 构建之间的配置恢复和回退也通过。
+
+- **系统剪贴板**。合并前的 Beta 1 在复制表格后仍读到写入的对照文本。合并后的包通过系统剪贴板专项。独立 AppKit 进程读到表格 HTML 和 TSV，以及 48 × 48 像素的图片。应用优先读取 AppKit 写入的 HTML，将正文导入 Markdown 草稿。专项结束后恢复了原剪贴板内容。
+- **预览取消**。合并前的包在取消后仍会继续处理等待磁盘缓存的图表请求。合并后的包拒绝该请求，随后发起的同一图表渲染成功。此项与剪贴板专项、同版本配置恢复和回退合计 **7/7 通过**。
+- **长文切换**。使用 10,000 行、50 张图的固定样本，完整渲染和渲染中切换各通过五轮。长文首屏为 28.5–35.4 ms，50 张图全部完成为 749.8–782.3 ms，从实际点击标签到目标首屏为 42.3–47.6 ms。数据为本机采样。
+
+原始日志位于 `test-results/desktop/macos-merge-k8tApt/`，包括 `packaged-regression.log`、`premerge-beta-control.log`、`postmerge-beta-focused.log`、`appkit-clipboard.log`、`long-document.json` 和 `typecheck.log`。
+
+### 2026-11-27 macOS Beta 1 主题与 Mermaid 复验
+
+在 Apple M3 Pro、macOS 26.7.1（25G241）、Electron 45.2.2 上复验合并提交 `be5b0cf`。macOS arm64 构建、打包和严格签名校验通过，项目源码类型检查为 0 错误。打包全量回归 **241/241 通过**，无失败、取消或跳过。
+
+- **主题与导出**。34 个文档主题均可渲染，跟随系统浅色和深色的切换通过。960 像素宽窗口下可从文档菜单打开主题试览，应用和取消按钮完整可见。Mermaid 配色与画法试览、取消、SVG 和 PNG 渲染、导出快照及旧 PDF 预览失效检查均通过。
+- **编辑与导航**。字数统计随阅读、分栏和源码模式中的活动草稿更新。距当前文档最近的 `SUMMARY.md` 能从自身目录解析章节链接。批注、实时预览取消和现有导出流程回归通过。
+- **macOS 集成与回退**。Launch Services 冷启动打开带中文、空格和特殊字符的 `.md`，随后在同一进程打开 `.markdown` 并保留首个标签，两类文件的系统默认应用保持原设置。AppKit 跨进程剪贴板专项通过。Alpha 39 与 Beta 1 之间，以及两个 Beta 1 构建之间，均完成隔离配置恢复和回退。
+- **长文采样**。10,000 行、50 张图的样本完整渲染与渲染途中切换各通过五轮。首屏为 30.5–33.0 ms，全部图表完成为 816.8–984.2 ms，从实际点击标签到目标首屏为 52.1–61.3 ms。
+
+复验记录和原始数据位于 `test-results/desktop/macos-mermaid-RIgoWC/`，包括 `packaged-before.log`、`launch-services.log`、`appkit-clipboard.log`、`same-version-profile.log` 和 `long-document.json`。
