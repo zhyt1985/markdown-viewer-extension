@@ -142,4 +142,6 @@ export interface PluginRenderResult {
   svg?: string;
   /** Intermediate DrawIO XML (for PlantUML renderer) */
   drawioXml?: string;
+  mermaidAppearance?: import('./render').RenderResult['mermaidAppearance'];
+  mermaidPreferences?: import('./render').RenderResult['mermaidPreferences'];
 }

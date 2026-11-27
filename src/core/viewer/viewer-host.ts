@@ -425,6 +425,8 @@ export function createPluginRenderer(platform: PlatformAPI): PluginRenderer {
         error: undefined,
         svg: result.svg,
         drawioXml: result.drawioXml,
+        mermaidAppearance: result.mermaidAppearance,
+        mermaidPreferences: result.mermaidPreferences,
       };
     },
   };

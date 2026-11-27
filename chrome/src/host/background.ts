@@ -8,6 +8,8 @@ import CacheStorage from '../../../src/utils/cache-storage';
 import { toSimpleCacheStats } from '../../../src/utils/cache-stats';
 import { RenderTarget } from '../../../src/messaging/routing';
 import { documentThemeKeys, documentThemeScheme, readDocumentThemePreferences } from '../../../src/utils/document-theme';
+import { mermaidSettingsKeys } from '../../../src/utils/mermaid-appearance';
+import { normalizeSetting } from '../../../src/types/settings';
 import {
   getFileChangeTracker,
   getFileCheckAlarmName,
@@ -287,6 +289,12 @@ async function handleStorageSetEnvelope(
         const patch = items.markdownViewerSettingsPatch;
         if (!patch || typeof patch !== 'object' || Array.isArray(patch)
             || documentThemeKeys.some(key => key in patch)) throw Error('Invalid document settings patch');
+        const settingsPatch = patch as Record<string, unknown>;
+        for (const key of mermaidSettingsKeys) {
+          if (Object.prototype.hasOwnProperty.call(settingsPatch, key) && normalizeSetting(key, settingsPatch[key]) !== settingsPatch[key]) {
+            throw Error('Invalid Mermaid appearance preference');
+          }
+        }
         const current = (await chrome.storage.local.get('markdownViewerSettings')).markdownViewerSettings;
         await chrome.storage.local.set({ markdownViewerSettings: { ...(current as object || {}), ...patch } });
       } else {

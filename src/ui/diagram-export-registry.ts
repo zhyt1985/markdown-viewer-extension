@@ -13,18 +13,22 @@ export interface DiagramExportData {
 }
 
 const registry = new Map<string, DiagramExportData>();
+const mermaidFigures = new WeakMap<Element, DiagramExportData>();
 
 /**
  * Register export data for a rendered diagram
  */
-export function registerDiagramExport(sourceHash: string, data: DiagramExportData): void {
+export function registerDiagramExport(sourceHash: string, data: DiagramExportData, figure?: Element | null): void {
   registry.set(sourceHash, data);
+  if (figure && data.pluginType === 'mermaid') mermaidFigures.set(figure, data);
 }
 
 /**
  * Get export data for a diagram by sourceHash
  */
-export function getDiagramExport(sourceHash: string): DiagramExportData | undefined {
+export function getDiagramExport(sourceHash: string, figure?: Element | null): DiagramExportData | undefined {
+  const rendered = figure && mermaidFigures.get(figure);
+  if (rendered) return rendered;
   return registry.get(sourceHash);
 }
 

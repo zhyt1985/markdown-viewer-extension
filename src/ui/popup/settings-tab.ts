@@ -6,8 +6,10 @@
 import Localization, { DEFAULT_SETTING_LOCALE } from '../../utils/localization';
 import type { LocaleInfo, LocaleRegistry } from '../../utils/localization';
 import { translate, applyI18nText, getUiLocale } from './i18n-helpers';
-import { saveBrowserDocumentThemes, storageGet, storageSet } from './storage-helper';
+import { saveBrowserDocumentThemes, saveBrowserMermaid, storageGet, storageSet } from './storage-helper';
 import { readDocumentThemePreferences, type DocumentThemePreferences } from '../../utils/document-theme';
+import { mermaidSettingsPatch, readMermaidPreferences, type MermaidSettingsPatch } from '../../utils/mermaid-appearance';
+import { mermaidAppearanceTitle, mountMermaidControls } from '../mermaid-appearance-controls';
 import { mountDocumentThemeControls } from './document-theme-controls';
 import type { EmojiStyle } from '../../types/docx.js';
 import { DEFAULT_SETTINGS } from '../../config/settings.generated';
@@ -135,7 +137,7 @@ export type PanelSideMode = boolean;
 /**
  * User settings structure
  */
-interface Settings extends Partial<DocumentThemePreferences> {
+interface Settings extends Partial<DocumentThemePreferences>, MermaidSettingsPatch {
   maxCacheItems: number;
   themeId?: string;
   preferredLocale: string;
@@ -228,7 +230,38 @@ export function createSettingsTabManager({
   /**
    * Load settings into UI elements
    */
+  let mermaidControls: ReturnType<typeof mountMermaidControls> | null = null;
+  if (document.getElementById('mermaid-appearance-settings') && chrome.runtime.getManifest().manifest_version === 3) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'local' || !changes.markdownViewerSettings) return;
+      const values = readMermaidPreferences(changes.markdownViewerSettings.newValue ?? {});
+      settings.mermaidPalette = values.palette;
+      settings.mermaidLook = values.look;
+      mermaidControls?.setValues(values);
+    });
+  }
   function loadSettingsUI(): void {
+    const mermaidRoot = document.getElementById('mermaid-appearance-settings');
+    if (mermaidRoot && chrome.runtime.getManifest().manifest_version === 3) {
+      const locale = getUiLocale();
+      const title = document.createElement('h3');
+      title.textContent = mermaidAppearanceTitle(locale);
+      mermaidRoot.replaceChildren(title);
+      const controls = mountMermaidControls(mermaidRoot, locale, readMermaidPreferences(settings), async values => {
+        const previous = readMermaidPreferences(settings);
+        controls.setDisabled(true);
+        try {
+          const patch = mermaidSettingsPatch(previous, values);
+          await saveBrowserMermaid(patch);
+          Object.assign(settings, patch);
+          showMessage(translate('settings_save_success'), 'success');
+        } catch {
+          controls.setValues(previous);
+          showMessage(translate('settings_save_failed'), 'error');
+        } finally { controls.setDisabled(false); }
+      });
+      mermaidControls = controls;
+    }
     // Max cache items
     const maxCacheItemsEl = document.getElementById('max-cache-items') as HTMLSelectElement | null;
     if (maxCacheItemsEl) {

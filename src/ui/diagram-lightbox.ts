@@ -172,6 +172,13 @@ function openLightbox(sourceImg: HTMLImageElement, translate: (key: string) => s
 
   viewport.appendChild(img);
   overlay.appendChild(viewport);
+  const appearanceNote = sourceImg.getAttribute('aria-description');
+  if (appearanceNote) {
+    const note = document.createElement('p');
+    note.className = 'mv-lightbox-appearance-note';
+    note.textContent = appearanceNote;
+    overlay.appendChild(note);
+  }
   document.body.appendChild(overlay);
   activeOverlay = overlay;
 

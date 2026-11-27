@@ -21,6 +21,8 @@ export interface RoughSvgOptions {
   defaultBorderColor?: string;
   /** Only process markers (arrows), skip other elements */
   markersOnly?: boolean;
+  /** Rough.js seed. Zero uses its default random behavior. */
+  seed?: number;
 }
 
 const DEFAULT_OPTIONS: Required<RoughSvgOptions> = {
@@ -31,6 +33,7 @@ const DEFAULT_OPTIONS: Required<RoughSvgOptions> = {
   hachureGap: 4,
   defaultBorderColor: '#333',
   markersOnly: false,
+  seed: 0,
 };
 
 /**
@@ -44,6 +47,7 @@ export function applyRoughEffect(svgString: string, options: RoughSvgOptions = {
   const roughOptions = {
     roughness: opts.roughness,
     bowing: opts.bowing,
+    seed: opts.seed,
   };
 
   // Use innerHTML to parse SVG so browser correctly processes internal <style> tags

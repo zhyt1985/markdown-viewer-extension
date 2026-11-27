@@ -12,6 +12,7 @@
 
 import themeManager from './theme-manager';
 import { fetchJSON } from './fetch-utils';
+import { readMermaidPreferences } from './mermaid-appearance';
 import type { PlatformAPI, ColorScheme } from '../types/index';
 import type { Theme, LayoutBlockConfig } from '../types/theme';
 import type { RendererThemeConfig } from '../types/render';
@@ -1154,8 +1155,16 @@ export async function prepareTheme(themeId: string): Promise<PreparedTheme> {
     ? [bundle.layoutScheme, bundle.colorScheme, bundle.tableStyle, bundle.codeTheme]
     : await loadThemeParts(config, platform);
   let firstLineIndent = 0;
+  const supportsMermaidPreferences = platform.platform === 'desktop' || platform.platform === 'chrome';
+  let mermaid: RendererThemeConfig['mermaid'] = supportsMermaidPreferences ? readMermaidPreferences({}) : undefined;
   try {
-    if (platform.settings) firstLineIndent = await platform.settings.get('firstLineIndent');
+    if (platform.settings && supportsMermaidPreferences) {
+      const settings = await platform.settings.getAll();
+      firstLineIndent = settings.firstLineIndent;
+      mermaid = readMermaidPreferences(settings);
+    } else if (platform.settings) {
+      firstLineIndent = await platform.settings.get('firstLineIndent');
+    }
   } catch { /* Use the default indentation. */ }
   const css = themeToCSS(config, layoutScheme, colorScheme, tableStyle, codeTheme, firstLineIndent);
   return {
@@ -1167,6 +1176,7 @@ export async function prepareTheme(themeId: string): Promise<PreparedTheme> {
       fontSize: 12,
       diagramStyle: config.diagramStyle || 'normal',
       colorSchema: themeManager.getThemeCategory(theme.id) === 'dark' ? 'dark' : 'light',
+      ...(mermaid ? { mermaid } : {}),
     },
   };
 }

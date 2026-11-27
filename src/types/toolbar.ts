@@ -5,6 +5,7 @@
 
 import type { TranslateFunction, EscapeHtmlFunction, FileState } from './core';
 import type { DocxExporter } from './docx';
+import type { PluginRenderer } from './plugin';
 import type { BookExportDocxResult, BookExportEpubResult, BookExportPdfResult, BookExportProgressHandler } from './book-export';
 
 // =============================================================================
@@ -32,6 +33,15 @@ export interface SaveFileTarget {
   mimeType: string;
 }
 
+export interface ToolbarExportSnapshot {
+  markdown: string;
+  filename: string;
+  title: string;
+  container: HTMLElement | null;
+  renderer: PluginRenderer;
+  release(): void;
+}
+
 /**
  * Toolbar manager options
  */
@@ -51,7 +61,7 @@ export interface ToolbarManagerOptions {
    */
   getSaveTarget?: () => SaveFileTarget;
   docxExporter: DocxExporter;
-  beginThemeExport?: () => (() => void) | null;
+  beginThemeExport?: (snapshotDom: boolean) => Promise<ToolbarExportSnapshot | null>;
   themeLabel?: () => string;
   cancelScrollRestore: () => void;
   updateActiveTocItem: () => void;
@@ -74,11 +84,11 @@ export interface ToolbarManagerOptions {
   /** Get raw markdown for remark export */
   getRemarkRawMarkdown?: () => string;
   /** Export the whole GitBook book to a single DOCX (provided when a book is present) */
-  onExportBookDocx?: (context: { onProgress: BookExportProgressHandler }) => Promise<BookExportDocxResult> | BookExportDocxResult;
+  onExportBookDocx?: (context: { onProgress: BookExportProgressHandler; renderer?: PluginRenderer }) => Promise<BookExportDocxResult> | BookExportDocxResult;
   /** Export the whole GitBook book to a single EPUB (provided when a book is present) */
-  onExportBookEpub?: (context: { onProgress: BookExportProgressHandler }) => Promise<BookExportEpubResult> | BookExportEpubResult;
+  onExportBookEpub?: (context: { onProgress: BookExportProgressHandler; renderer?: PluginRenderer }) => Promise<BookExportEpubResult> | BookExportEpubResult;
   /** Export the whole GitBook book to PDF via browser print (provided when a book is present) */
-  onExportBookPdf?: (context: { onProgress: BookExportProgressHandler }) => Promise<BookExportPdfResult> | BookExportPdfResult;
+  onExportBookPdf?: (context: { onProgress: BookExportProgressHandler; renderer?: PluginRenderer }) => Promise<BookExportPdfResult> | BookExportPdfResult;
 }
 
 /**

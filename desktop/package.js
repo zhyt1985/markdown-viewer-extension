@@ -9,6 +9,8 @@ const manifest = JSON.parse(await fs.readFile(path.join(root, 'desktop/app-manif
 const electronVersion = (await import('electron/package.json', { with: { type: 'json' } })).default.version;
 const electronZipDir = process.env.DOCUMD_ELECTRON_ZIP_DIR;
 const filename = `electron-v${electronVersion}-${process.platform}-${process.arch}.zip`;
+const windowsIcon = path.join(root, 'icons/icon.ico');
+if (process.platform === 'win32') await fs.access(windowsIcon);
 if (electronZipDir) {
   const checksums = (await import('electron/checksums.json', { with: { type: 'json' } })).default;
   const digest = createHash('sha256').update(await fs.readFile(path.join(electronZipDir, filename))).digest('hex');
@@ -25,6 +27,7 @@ try {
     appBundleId: manifest.appId,
     appVersion: manifest.version,
     win32metadata: { ProductName: manifest.productName, FileDescription: manifest.productName, InternalName: manifest.name },
+    ...(process.platform === 'win32' ? { icon: windowsIcon } : {}),
     platform: process.platform, arch: process.arch,
     electronVersion,
     ...(electronZipDir ? { electronZipDir } : {}),

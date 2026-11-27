@@ -80,3 +80,7 @@ export async function storageSet(items: Record<string, unknown>): Promise<void> 
 export async function saveBrowserDocumentThemes(preferences: import('../../utils/document-theme').DocumentThemePreferences): Promise<void> {
   await storageSet({ documentThemePreferences: preferences });
 }
+
+export async function saveBrowserMermaid(patch: import('../../utils/mermaid-appearance').MermaidSettingsPatch): Promise<void> {
+  await storageSet({ markdownViewerSettingsPatch: patch });
+}

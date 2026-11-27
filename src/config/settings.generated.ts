@@ -10,6 +10,8 @@ export type SettingKey =
   | 'documentThemeMode'
   | 'lightThemeId'
   | 'darkThemeId'
+  | 'mermaidPalette'
+  | 'mermaidLook'
   | 'frontmatterDisplay'
   | 'tableLayout'
   | 'imageLayout'
@@ -32,6 +34,10 @@ export interface SettingTypes {
   lightThemeId: string;
   /** Dark document preset used when following the system. */
   darkThemeId: string;
+  /** Mermaid palette in the desktop and Chromium readers. */
+  mermaidPalette: 'inherit' | 'default' | 'forest' | 'neutral' | 'dark';
+  /** Mermaid drawing style in the desktop and Chromium readers. */
+  mermaidLook: 'inherit' | 'classic' | 'handDrawn' | 'neo';
   /** Frontmatter display: hide | table | raw. */
   frontmatterDisplay: 'hide' | 'table' | 'raw';
   /** Table alignment. */
@@ -62,6 +68,8 @@ export const DEFAULT_SETTINGS: SettingTypes = {
   documentThemeMode: 'fixed',
   lightThemeId: 'vscode',
   darkThemeId: 'vscode-dark',
+  mermaidPalette: 'inherit',
+  mermaidLook: 'inherit',
   frontmatterDisplay: 'hide',
   tableLayout: 'center',
   imageLayout: 'center',
@@ -122,6 +130,10 @@ export function normalizeSetting(
       return (typeof raw === 'string') ? raw : 'vscode';
     case 'darkThemeId':
       return (typeof raw === 'string') ? raw : 'vscode-dark';
+    case 'mermaidPalette':
+      return (raw === 'inherit' || raw === 'default' || raw === 'forest' || raw === 'neutral' || raw === 'dark') ? raw : 'inherit';
+    case 'mermaidLook':
+      return (raw === 'inherit' || raw === 'classic' || raw === 'handDrawn' || raw === 'neo') ? raw : 'inherit';
     case 'frontmatterDisplay':
       return (raw === 'hide' || raw === 'table' || raw === 'raw') ? raw : 'hide';
     case 'tableLayout':

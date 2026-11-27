@@ -30,6 +30,13 @@ let themeSelection = null;
 let themeRender = Promise.resolve();
 let themePreferences;
 let themeUpdating = false;
+let mermaidPanel = null;
+let mermaidSaved;
+let mermaidRefreshAfterExport = false;
+let mermaidRevision = 0;
+let mermaidRead = 0;
+let mermaidUpdating = false;
+let mermaidSettingsBaseline;
 const isSystemDark = () => window.desktopViewer.isSystemDark();
 const themeMode = document.getElementById('document-theme-mode');
 const themeSlots = { light: document.getElementById('document-theme-light'), dark: document.getElementById('document-theme-dark') };
@@ -49,6 +56,90 @@ let book=null,bookEntries=[],bookLoadedId=null,bookEpoch=0,bookChosen=-1;
 const diskChanges = new Map();
 const shownRecoveries = new Set();
 const editor = window.desktopCodeEditor;
+const statisticsButton = document.getElementById('document-statistics-open');
+const statisticsSummary = document.getElementById('document-statistics-summary');
+const statisticsWords = document.getElementById('document-statistics-words');
+const statisticsLines = document.getElementById('document-statistics-lines');
+const statisticsStatus = document.getElementById('document-statistics-status');
+let statisticsRevision = -1;
+let wordCount;
+let statisticsTimer;
+let statisticsWorker;
+let counting = false;
+
+function showDocumentStatistics() {
+  const locale = window.platform.i18n.getUILanguage().replaceAll('_', '-');
+  const format = new Intl.NumberFormat(locale);
+  const lines = format.format(editor.lineCount);
+  const words = wordCount === undefined ? '…' : wordCount === null ? '—' : format.format(wordCount);
+  bindUi(statisticsSummary, '{0} 字 · {1} 行', words, lines);
+  bindUiAttribute(statisticsButton, 'aria-label', '文档统计，正文字数 {0}，源码行数 {1}', words, lines);
+  statisticsWords.textContent = words;
+  statisticsLines.textContent = lines;
+  bindUi(statisticsStatus, wordCount === undefined ? '正在统计正文字数…'
+    : wordCount === null ? '正文字数暂不可用' : '按正文统计，跳过代码块、公式和图表');
+}
+function releaseStatisticsWorker() {
+  statisticsWorker?.terminate();
+  statisticsWorker = undefined;
+  counting = false;
+}
+function countCurrentWords() {
+  if (statisticsButton.hidden || editor.composing) return;
+  const revision = statisticsRevision;
+  if (counting) releaseStatisticsWorker();
+  try {
+    const worker = statisticsWorker ??= new Worker('assets/document-statistics-worker.js');
+    worker.onmessage = ({ data }) => {
+      if (statisticsWorker !== worker) return;
+      counting = false;
+      if (data.revision !== statisticsRevision) return;
+      wordCount = data.words;
+      showDocumentStatistics();
+    };
+    worker.onerror = () => {
+      if (statisticsWorker !== worker) return;
+      releaseStatisticsWorker();
+      if (revision !== statisticsRevision) return;
+      wordCount = null;
+      showDocumentStatistics();
+    };
+    worker.postMessage({ revision, markdown: editor.value });
+    counting = true;
+  } catch {
+    releaseStatisticsWorker();
+    wordCount = null;
+    showDocumentStatistics();
+  }
+}
+function syncDocumentStatistics() {
+  const supported = Boolean(editState && !editState.readOnly);
+  statisticsButton.hidden = !supported;
+  if (!supported) {
+    if (statisticsRevision === -1) return;
+    statisticsRevision = -1;
+    clearTimeout(statisticsTimer);
+    releaseStatisticsWorker();
+    return;
+  }
+  if (statisticsRevision === editor.revision) return;
+  statisticsRevision = editor.revision;
+  wordCount = undefined;
+  showDocumentStatistics();
+  clearTimeout(statisticsTimer);
+  statisticsTimer = setTimeout(countCurrentWords, 500);
+}
+document.addEventListener('desktop:editor-history', syncDocumentStatistics);
+document.addEventListener('desktop:editor-composition', () => {
+  if (!editor.composing && !statisticsButton.hidden && wordCount === undefined) {
+    clearTimeout(statisticsTimer);
+    statisticsTimer = setTimeout(countCurrentWords, 500);
+  }
+});
+document.addEventListener('desktop:locale-changed', () => {
+  if (!statisticsButton.hidden) showDocumentStatistics();
+});
+
 const normalized = text => text.replace(/\r\n?/g, '\n');
 let pendingRevision=-1, pendingMarkdown=null, pendingResult=false;
 function editorPending() {
@@ -65,7 +156,7 @@ const exportButtons = ['docx', 'pdf', 'html', 'png'].map(id => document.getEleme
 let assetRows = [];
 let assetView = null;
 let assetMessage = '';
-const assetsCurrent = () => !opening && !booting && !themeSelection && !themeUpdating && !previewRunning && !editorPending() && window.desktopViewer.assetsReady(editState);
+const assetsCurrent = () => !opening && !booting && !themeSelection && !themeUpdating && !mermaidPanel && !mermaidUpdating && !previewRunning && !editorPending() && window.desktopViewer.assetsReady(editState);
 const folderList = document.getElementById('resource-folder-list');
 let listedFolders;
 function resourceFolderControls(busy) {
@@ -121,9 +212,12 @@ function controls() {
   for (const button of document.querySelectorAll('.tab-open')) button.disabled = busy && !openingPreview;
   for (const button of document.querySelectorAll('.tab-close, .tree-dir, .tree-file[data-supported="true"], .tree-page-button, .workspace-refresh, .workspace-close, .recent-open, .recent-workspace-open, .search-result')) button.disabled = busy;
   const slideExport = editState?.slidev && window.desktopViewer.slideStatus()?.issues === 0;
-  for (const button of exportButtons) button.disabled = busy || Boolean(themeSelection) || themeUpdating || (!editable && !editState?.diagramType && !(slideExport && button.id === 'pdf')) || exporting || !request || editorPending() || editState?.documentVersion !== request?.documentVersion;
+  for (const button of exportButtons) button.disabled = busy || Boolean(themeSelection || mermaidPanel) || themeUpdating || mermaidUpdating || (!editable && !editState?.diagramType && !(slideExport && button.id === 'pdf')) || exporting || !request || editorPending() || editState?.documentVersion !== request?.documentVersion;
   const themeAvailable = !busy && !themeUpdating && editable && !editState.slidev && matchedPreview() && Boolean(window.desktopViewer.documentTheme());
   for (const id of ['document-theme-open', 'document-theme-menu']) document.getElementById(id).disabled = !themeAvailable;
+  const mermaidAvailable = !busy && !exporting && !themeSelection && !themeUpdating && !mermaidPanel && !previewRunning
+    && Boolean(mermaidSaved && request && !editState?.slidev && (editable || editState?.diagramType === 'mermaid') && matchedPreview());
+  for (const id of ['mermaid-appearance-open', 'mermaid-appearance-menu']) document.getElementById(id).disabled = !mermaidAvailable;
   document.getElementById('cancel-export').disabled = !exporting;
   document.getElementById('clear-recent').disabled = busy;
   document.getElementById('search-start').disabled = busy || workspaceViews.size === 0 || Boolean(searchId);
@@ -150,11 +244,11 @@ function cancelPreview() {
 }
 function schedulePreview(delay=450) {
   clearTimeout(previewTimer);
-  if (!livePreview || opening || booting || themeSelection || themeUpdating || !editState || editState.readOnly || editor.composing || attemptedGeneration === previewGeneration) return;
+  if (!livePreview || opening || booting || themeSelection || themeUpdating || mermaidPanel || !editState || editState.readOnly || editor.composing || attemptedGeneration === previewGeneration) return;
   previewTimer = setTimeout(() => { void updatePreview(); },delay);
 }
 function updatePreview() {
-  if (opening || booting || themeSelection || themeUpdating || !editState || previewRunning || editor.composing) return previewRun;
+  if (opening || booting || themeSelection || themeUpdating || mermaidPanel || !editState || previewRunning || editor.composing) return previewRun;
   const generation=previewGeneration;
   previewRunning=true; request=null; controls();
   previewRun=(async()=>{
@@ -275,6 +369,9 @@ async function navigate(load,route=null) {
   if (opening) return;
   if(editState&&visits[visitIndex]?.id===editState.documentId)visits[visitIndex].top=window.desktopViewer.readingPosition();
   opening = true; controls();
+  ++mermaidRevision;
+  mermaidUpdating = false;
+  mermaidPanel?.close();
   if (!themeSelection && !themeUpdating) cancelPreview();
   attemptedGeneration=previewGeneration;
   let savedDuringNavigation=false;
@@ -994,11 +1091,68 @@ async function refreshSystemDocumentTheme() {
   if (isSystemDark() !== dark) void refreshSystemDocumentTheme();
 }
 document.addEventListener('desktop:system-theme', () => { void refreshSystemDocumentTheme(); });
+
+async function applySavedMermaid() {
+  if (!mermaidSaved || mermaidPanel || opening || themeSelection || themeUpdating || previewRunning || !matchedPreview() || exporting) return;
+  const revision = ++mermaidRevision;
+  mermaidUpdating = true;
+  controls();
+  try {
+    await window.desktopViewer.refreshMermaidAppearance(mermaidSaved, () => revision === mermaidRevision && !opening && !mermaidPanel);
+  } finally {
+    if (revision === mermaidRevision) { mermaidUpdating = false; controls(); }
+  }
+}
+
+function openMermaidAppearance(launcher) {
+  if (launcher.disabled || mermaidPanel || opening || !matchedPreview()) return;
+  ++mermaidRevision;
+  mermaidUpdating = false;
+  mermaidPanel = window.desktopViewer.openMermaidAppearanceDialog({
+    launcher, locale: window.platform.i18n.getUILanguage(), saved: mermaidSaved, className: 'shell-dialog shell-ui',
+    preview: async (values, code, current) => {
+      const [sample, figures] = await Promise.all([
+        window.desktopViewer.renderMermaidSample(code, values),
+        window.desktopViewer.refreshMermaidAppearance(values, () => current() && !opening),
+      ]);
+      return { sample, ...figures };
+    },
+    save: patch => window.desktopViewer.saveSettings(patch),
+    onClose: () => {
+      mermaidPanel = null;
+      void readSavedMermaid(true);
+      controls();
+      schedulePreview();
+    },
+  });
+  controls();
+}
+
+async function readSavedMermaid(restore = false) {
+  const read = ++mermaidRead;
+  try {
+    const values = window.desktopViewer.readMermaidPreferences(await window.platform.settings.getAll());
+    if (read !== mermaidRead) return;
+    const changed = !window.desktopViewer.sameMermaidPreferences(mermaidSaved, values);
+    mermaidSaved = values;
+    if (changed) controls();
+    if (mermaidPanel && changed) mermaidPanel.updateSaved(values);
+    else if (restore || changed) {
+      if (exporting) mermaidRefreshAfterExport = true;
+      else await applySavedMermaid();
+    }
+  } catch (error) { console.warn('Unable to update Mermaid preferences', error); }
+}
+window.desktop.onService(message => { if (message.type === 'SETTINGS_CHANGED') void readSavedMermaid(); });
+document.addEventListener('desktop:rendered', () => { if (!mermaidPanel) void readSavedMermaid(true); });
+
 const settingControls = {
   documentThemeMode: { group: 'document', label: '主题模式', options: ['固定主题', '跟随系统'] },
   themeId: { group: 'document', label: '文档主题' },
   lightThemeId: { group: 'document', label: '浅色文档主题' },
   darkThemeId: { group: 'document', label: '深色文档主题' },
+  mermaidPalette: { group: 'document', label: 'Mermaid 配色', options: ['跟随文档主题', '默认', '森林', '黑白', '深色'] },
+  mermaidLook: { group: 'document', label: 'Mermaid 画法', options: ['跟随文档主题', '经典', '手绘', '现代'] },
   frontmatterDisplay: { group: 'document', label: 'Frontmatter', options: ['隐藏', '表格', '源码'] },
   tableLayout: { group: 'document', label: '表格对齐', options: ['左对齐', '居中', '居中并铺满'] },
   imageLayout: { group: 'document', label: '图片对齐', options: ['左对齐', '居中'] },
@@ -1061,6 +1215,8 @@ async function initializeSettingsForm() {
   }
   settingsDefinition = definition;
   themePreferences = window.desktopViewer.readDocumentThemePreferences(definition.values);
+  mermaidSaved = window.desktopViewer.readMermaidPreferences(definition.values);
+  mermaidSettingsBaseline = mermaidSaved;
   updateThemeLabels();
   showSettingValues(definition.values);
   applySidebarSettings(definition.values);
@@ -1069,7 +1225,11 @@ async function initializeSettingsForm() {
 document.addEventListener('desktop:settings-open', async () => {
   if (!settingsDefinition) return;
   settingsLoading = true; controls();
-  try { showSettingValues(await globalThis.platform.settings.getAll()); }
+  try {
+    const values = await globalThis.platform.settings.getAll();
+    mermaidSettingsBaseline = window.desktopViewer.readMermaidPreferences(values);
+    showSettingValues({ ...values, mermaidPalette: mermaidSettingsBaseline.palette, mermaidLook: mermaidSettingsBaseline.look });
+  }
   catch (error) { bindUi(document.getElementById('settings-status'), "读取设置失败：{0}", error.message); }
   finally { settingsLoading = false; controls(); }
 });
@@ -1082,9 +1242,14 @@ document.getElementById('settings-apply').addEventListener('click', () => {
   if (!fields.every(field => field.reportValidity())) return;
   const values = Object.fromEntries(fields.map(field => [field.dataset.settingKey,
     field.type === 'checkbox' ? field.checked : field.type === 'number' ? field.valueAsNumber : field.value]));
+  if (values.mermaidPalette === mermaidSettingsBaseline?.palette) delete values.mermaidPalette;
+  if (values.mermaidLook === mermaidSettingsBaseline?.look) delete values.mermaidLook;
   void navigate(async () => {
     try {
       await window.desktopViewer.saveSettings(values);
+      mermaidSettingsBaseline = window.desktopViewer.readMermaidPreferences(await window.platform.settings.getAll());
+      document.getElementById('setting-mermaidPalette').value = mermaidSettingsBaseline.palette;
+      document.getElementById('setting-mermaidLook').value = mermaidSettingsBaseline.look;
       themePreferences = window.desktopViewer.readDocumentThemePreferences(values);
       applySidebarSettings(values);
       bindUi(document.getElementById('settings-status'), "设置已保存。");
@@ -1144,7 +1309,7 @@ void window.desktopViewer.init().then(async () => {
 async function exportDocument(format, assets, pdf) {
     const isAssets = format === 'assets';
     const selected = isAssets ? editState : request;
-    if (exporting || opening || themeSelection || themeUpdating || !selected || (isAssets ? !assetsCurrent() : selected.readOnly && !selected.diagramType && !(selected.slidev && format === 'pdf' && window.desktopViewer.slideStatus()?.issues === 0))) return;
+    if (exporting || opening || themeSelection || themeUpdating || mermaidPanel || mermaidUpdating || !selected || (isAssets ? !assetsCurrent() : selected.readOnly && !selected.diagramType && !(selected.slidev && format === 'pdf' && window.desktopViewer.slideStatus()?.issues === 0))) return;
     exporting = true; controls();
     const label = isAssets ? ui('文档资产') : format.toUpperCase();
     lastTask = { filename:uiFilename(selected), format:label, state:'running', message:ui("正在准备 {0}…", label) };
@@ -1160,7 +1325,16 @@ async function exportDocument(format, assets, pdf) {
       lastTask.state = result?.canceled ? 'canceled' : isAssets && !result.count ? 'failed' : 'complete';
       return result;
     } catch (error) { lastTask.state = 'failed'; bindUi(status, "操作失败：{0}", error.message || error); }
-    finally { lastTask.message = status.textContent; exportPromise = null; exporting = false; controls(); }
+    finally {
+      lastTask.message = status.textContent;
+      exportPromise = null;
+      exporting = false;
+      controls();
+      if (mermaidRefreshAfterExport) {
+        mermaidRefreshAfterExport = false;
+        void readSavedMermaid(true);
+      }
+    }
 }
 
 const assetField = id => document.getElementById(`asset-${id}`);
@@ -1242,7 +1416,7 @@ window.desktopApp = {
   closeTabs,
   revealWorkspaceFile,
   state:() => ({ document:editState, tabs:tabItems, busy:opening || booting, dirty:editorDirty(), exporting, task:lastTask,
-    themePreview:Boolean(themeSelection) || themeUpdating, preview:{running:previewRunning,live:livePreview,synchronized:scrollSync,current:matchedPreview()} }),
+    themePreview:Boolean(themeSelection || mermaidPanel) || themeUpdating || mermaidUpdating, preview:{running:previewRunning,live:livePreview,synchronized:scrollSync,current:matchedPreview()} }),
   configurePreview:preferences => {
     if(typeof preferences.livePreview==='boolean' && preferences.livePreview!==livePreview) {
       livePreview=preferences.livePreview;
@@ -1254,7 +1428,9 @@ window.desktopApp = {
   activate:activateTab,
   openRecent:id => navigate(() => window.desktop.openRecent(id)),
   openDocumentThemes,
+  openMermaidAppearance,
   documentThemeId:() => window.desktopViewer.documentTheme()?.theme.id,
+  mermaidAppearance:() => mermaidSaved,
   documentThemeMode:() => themePreferences?.documentThemeMode,
   themeLabel,
   export:exportDocument,
@@ -1282,7 +1458,7 @@ function syncBook(){
 async function loadBook(force=false){
   if(opening||booting)return;
   if(!force&&bookLoadedId===editState?.documentId)return;
-  const epoch=++bookEpoch,id=editState?.documentId;bookLoadedId=id;
+  const epoch=++bookEpoch,id=editState?.documentId;
   bindUi(document.getElementById('book-status'), "正在读取章节目录…");
   try{
     if(!editState||editState.untitled||editState.readOnly)throw Error(ui("请先打开已保存的本机文档。"));
@@ -1290,6 +1466,7 @@ async function loadBook(force=false){
     if(opening||epoch!==bookEpoch||id!==editState?.documentId)return;
     const result=await window.desktop.summaryIndex({documentId:id});
     if(epoch!==bookEpoch||id!==editState?.documentId)return;
+    if(!result)throw Error(ui("未找到 SUMMARY.md。请将它放在当前文档同目录，或从包含它的工作区打开文档。"));
     const parsed=window.desktopViewer.summaryTree(result.markdown);
     book=result;bookEntries=[];bookChosen=-1;
     const render=entries=>{
@@ -1305,10 +1482,12 @@ async function loadBook(force=false){
       return list;
     };
     document.getElementById('book-tree').replaceChildren(render(parsed.entries));
+    bookLoadedId=id;
     bindUi(document.getElementById('book-status'), "{0} 个章节{1}{2}", bookEntries.length, parsed.truncated?ui(" · 目录已达显示上限"):'', bookEntries.length?'':ui(" · SUMMARY 中没有列表章节"));
     syncBook();
   }catch(error){
     if(epoch!==bookEpoch||id!==editState?.documentId)return;
+    bookLoadedId=id;
     book=null;bookEntries=[];bookChosen=-1;document.getElementById('book-tree').replaceChildren();
     bindUi(document.getElementById('book-status'), "章节目录不可用：{0}", error.message);syncBook();
   }
@@ -1362,6 +1541,7 @@ function locateSource(line) {
 }
 document.getElementById('locate-source').addEventListener('click',()=>locateSource(window.desktopViewer.sourceLine()));
 document.getElementById('markdown-content').addEventListener('dblclick',event=>{
+  if(!split())return;
   if(event.target.closest('a,button,input,textarea,select,svg,canvas'))return;
   const block=event.target.closest('.md-block[data-line]');if(!block||!matchedPreview())return;
   const rect=block.getBoundingClientRect(),count=Number(block.dataset.lineCount||1);

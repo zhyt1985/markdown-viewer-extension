@@ -1,5 +1,5 @@
 const path=require('node:path');
-const {within}=require('./resource-policy.cjs');
+const {within,contains,samePath}=require('./resource-policy.cjs');
 function parseLink(href){
   if(typeof href!=='string'||!href||href.length>32768||href.includes('\0'))throw Error('无效的文档链接');
   if(/^[a-z][a-z\d+.-]*:|^[\\/]|\?/.test(href))throw Error('仅支持授权目录内的相对 Markdown 链接');
@@ -18,4 +18,17 @@ async function resolveLink(document,href){
   const source=await within(document.resourceRoot,requested);
   return {source,anchor:parsed.anchor};
 }
-module.exports={parseLink,resolveLink};
+
+async function findSummary(document) {
+  for (let directory = document.directory; contains(document.resourceRoot, directory); directory = path.dirname(directory)) {
+    try {
+      return { directory, source: await within(document.resourceRoot, path.join(directory, 'SUMMARY.md')) };
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    if (samePath(directory, document.resourceRoot)) break;
+  }
+  return null;
+}
+
+module.exports={parseLink,resolveLink,findSummary};

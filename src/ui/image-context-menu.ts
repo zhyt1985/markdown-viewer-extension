@@ -65,7 +65,7 @@ export function setupImageContextMenu(options: ImageContextMenuOptions): () => v
     const diagramEl = img.closest('[data-source-hash]') as HTMLElement | null;
     const sourceHash = diagramEl?.dataset?.sourceHash || img.dataset?.sourceHash;
     const pluginType = diagramEl?.dataset?.pluginType || img.dataset?.pluginType;
-    const exportData = sourceHash ? getDiagramExport(sourceHash) : undefined;
+    const exportData = sourceHash ? getDiagramExport(sourceHash, img.closest('.diagram-block')) : undefined;
 
     const baseName = pluginType || 'image';
     const items: Array<{ label: string; onSelect: () => void }> = [];

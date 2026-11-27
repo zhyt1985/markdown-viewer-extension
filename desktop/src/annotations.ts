@@ -31,6 +31,7 @@ const display = {
   color: element<HTMLSelectElement>('annotation-default-color'),
   style: element<HTMLSelectElement>('annotation-style'),
   visible: element<HTMLInputElement>('annotation-visible'),
+  showOnSelection: element<HTMLInputElement>('annotation-show-on-selection'),
   closeAfterCopy: element<HTMLInputElement>('annotation-close-after-copy'),
 };
 const highlightStyle = document.createElement('style');
@@ -224,7 +225,7 @@ function chooseColor(color: RemarkColor) {
     swatch.setAttribute('aria-pressed', String(swatch.dataset.annotationColor === color));
   }
 }
-function capture() {
+function capture(allowPopup = true) {
   const native = window.getSelection();
   if (!ready() || !context || !native?.rangeCount) return;
   const range = native.getRangeAt(0);
@@ -234,10 +235,15 @@ function capture() {
   note.value = '';
   chooseColor(preferences.color);
   controls();
-  showToolbar(range.getBoundingClientRect());
+  if (allowPopup && preferencesReady && preferences.showOnSelection) showToolbar(range.getBoundingClientRect());
+  else toolbar.hidden = true;
 }
-container.addEventListener('pointerdown', clearSelection);
-container.addEventListener('pointerup', capture);
+let multiClick = false;
+container.addEventListener('pointerdown', () => { multiClick = false; clearSelection(); });
+container.addEventListener('mousedown', event => {
+  multiClick = event.detail > 1 && element('desktop-app').dataset.mode === 'reading';
+});
+container.addEventListener('pointerup', () => capture(!multiClick));
 document.addEventListener('keyup', event => {
   if ((event.shiftKey || event.key === 'Shift') && !document.querySelector('dialog[open]') && !toolbar.contains(document.activeElement)) capture();
 });
@@ -354,6 +360,7 @@ function showPreferences() {
   display.color.value = preferences.color;
   display.style.value = preferences.style;
   display.visible.checked = preferences.visible;
+  display.showOnSelection.checked = preferences.showOnSelection;
   display.closeAfterCopy.checked = preferences.closeAfterCopy;
 }
 for (const field of Object.values(display)) field.addEventListener('change', async () => {
@@ -363,9 +370,11 @@ for (const field of Object.values(display)) field.addEventListener('change', asy
       color: display.color.value as AnnotationPreferences['color'],
       style: display.style.value as AnnotationPreferences['style'],
       visible: display.visible.checked, closeAfterCopy: display.closeAfterCopy.checked,
+      showOnSelection: display.showOnSelection.checked,
     } });
     preferences = result.annotations;
-    renderAnnotations();
+    if (!preferences.showOnSelection) toolbar.hidden = true;
+    if (field !== display.showOnSelection) renderAnnotations();
   } catch (error) { bindUi(status, "批注设置保存失败：{0}", (error as Error).message); }
   finally { preferencesReady = true; showPreferences(); controls(); }
 });

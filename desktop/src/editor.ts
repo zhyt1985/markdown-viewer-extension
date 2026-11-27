@@ -48,9 +48,13 @@ function createState(text:string) {
       '.cm-scroller':{overflow:'auto',fontFamily:'inherit',lineHeight:'1.8'},
       '.cm-content':{padding:'16px 0',caretColor:'var(--shell-text)'},'.cm-line':{padding:'0 14px'},
       '.cm-gutters':{backgroundColor:'var(--shell-subtle)',color:'var(--shell-muted)',borderRight:'1px solid var(--shell-line)'},
-      '.cm-activeLineGutter,.cm-activeLine':{backgroundColor:'var(--shell-selected)'},
+      '.cm-activeLineGutter':{backgroundColor:'var(--shell-selected)'},
+      '.cm-activeLine':{backgroundColor:'color-mix(in srgb, var(--shell-selected) 35%, transparent)'},
       '&.cm-focused':{outline:'none'},'&.cm-focused .cm-cursor':{borderLeftColor:'var(--shell-text)'},
-      '.cm-selectionBackground,&.cm-focused .cm-selectionBackground':{backgroundColor:'var(--shell-selected)'},
+      '.cm-selectionBackground':{backgroundColor:'light-dark(#cedaf5, #3b4b70)'},
+      '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground':{
+        backgroundColor:'light-dark(#afc8fa, #4c659c)',
+      },
       '.cm-panels':{backgroundColor:'var(--shell-subtle)',color:'var(--shell-text)'},
       '.cm-search':{fontFamily:'var(--shell-ui-font)',fontSize:'12px',padding:'10px'},
       '.cm-search .cm-button':{background:'var(--shell-surface)',backgroundImage:'none',color:'var(--shell-text)',
@@ -71,6 +75,7 @@ view.contentDOM.addEventListener('dblclick',event=>{
 });
 const controller = {
   get revision(){return documentRevision;},
+  get lineCount(){return view.state.doc.lines;},
   get value(){return view.state.doc.toString();},
   get disabled(){return disabled;},
   set disabled(value:boolean){

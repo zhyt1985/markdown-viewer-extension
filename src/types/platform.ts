@@ -91,7 +91,7 @@ export interface RendererService {
   init(): Promise<void>;
   setThemeConfig(config: RendererThemeConfig): void;
   getThemeConfig(): RendererThemeConfig | null;
-  render(type: string, content: string | object): Promise<RenderResult>;
+  render(type: string, content: string | object, themeOverride?: RendererThemeConfig): Promise<RenderResult>;
 }
 
 /**

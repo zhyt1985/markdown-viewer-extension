@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "start": "electron ../dist/desktop/app",
-    "package": "node package.js"
+    "package": "node package.js",
+    "package:windows-installer": "node scripts/package-windows-installer.js"
   },
   "devDependencies": {
     "@codemirror/commands": "6.11.1",

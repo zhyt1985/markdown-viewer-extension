@@ -9,13 +9,15 @@ import { applyZoom as applyZoomCore, exportEpubFlow, exportHtmlFlow } from '../.
 import { createExportMenu } from '../../../../src/ui/export-menu';
 import { showActionMenu } from '../../../../src/ui/action-menu';
 import { printElement, isPrintAvailable, PRINT_BLOCKED_BY_SANDBOX } from '../../../../src/ui/print-utils';
+import DocxExporter from '../../../../src/exporters/docx-exporter';
 import type {
   TranslateFunction,
   EscapeHtmlFunction,
   FileState,
-  DocxExporter,
   LayoutConfig,
   ToolbarManagerOptions,
+  ToolbarExportSnapshot,
+  PluginRenderer,
   ToolbarManagerInstance,
   GenerateToolbarHTMLOptions
 } from '../../../../src/types/index';
@@ -121,7 +123,7 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
     });
   }
 
-  async function exportDocxFromToolbar(): Promise<void> {
+  async function exportDocxFromToolbar(snapshot?: ToolbarExportSnapshot): Promise<void> {
     const downloadBtn = document.getElementById('download-btn') as HTMLButtonElement | null;
     if (!downloadBtn || downloadBtn.disabled) {
       return;
@@ -151,10 +153,11 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
       `;
       downloadBtn.innerHTML = progressHTML;
 
-      const markdown = rawMarkdown;
-      const filename = getDocumentFilename();
+      const markdown = snapshot?.markdown ?? rawMarkdown;
+      const filename = snapshot?.filename ?? getDocumentFilename();
+      const exporter = snapshot ? new DocxExporter(snapshot.renderer) : docxExporter;
       const exportErrorFallback = translate('docx_export_failed_default');
-      const result = await docxExporter.exportToDocx(markdown, filename, (completed, total) => {
+      const result = await exporter.exportToDocx(markdown, filename, (completed, total) => {
         const progressCircle = downloadBtn.querySelector('.download-progress-circle');
         if (progressCircle && total > 0) {
           const progress = completed / total;
@@ -196,13 +199,13 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
     }
   }
 
-  async function exportHtmlFromToolbar(): Promise<void> {
+  async function exportHtmlFromToolbar(snapshot?: ToolbarExportSnapshot): Promise<void> {
     const downloadBtn = document.getElementById('download-btn') as HTMLButtonElement | null;
     if (!downloadBtn || downloadBtn.disabled) {
       return;
     }
 
-    const page = document.getElementById('markdown-page') as HTMLElement | null;
+    const page = snapshot ? snapshot.container : document.getElementById('markdown-page');
     if (!page) {
       return;
     }
@@ -234,8 +237,8 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
 
       await exportHtmlFlow({
         container: page,
-        filename: getFilenameFromURL(),
-        title: document.title || getFilenameFromURL(),
+        filename: snapshot?.filename ?? getFilenameFromURL(),
+        title: snapshot?.title ?? (document.title || getFilenameFromURL()),
         platform: globalThis.platform,
         onProgress: (completed, total) => {
           const progressCircle = downloadBtn.querySelector('.download-progress-circle');
@@ -270,7 +273,7 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
     }
   }
 
-  async function exportEpubFromToolbar(): Promise<void> {
+  async function exportEpubFromToolbar(snapshot?: ToolbarExportSnapshot): Promise<void> {
     const downloadBtn = document.getElementById('download-btn') as HTMLButtonElement | null;
     if (!downloadBtn || downloadBtn.disabled) {
       return;
@@ -300,15 +303,15 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
       `;
       downloadBtn.innerHTML = progressHTML;
 
-      const page = document.getElementById('markdown-page') as HTMLElement | null;
+    const page = snapshot ? snapshot.container : document.getElementById('markdown-page');
       if (!page) {
         throw new Error('Rendered page not found');
       }
 
       await exportEpubFlow({
         container: page,
-        filename: getFilenameFromURL(),
-        title: document.title || getFilenameFromURL(),
+        filename: snapshot?.filename ?? getFilenameFromURL(),
+        title: snapshot?.title ?? (document.title || getFilenameFromURL()),
         platform: globalThis.platform,
         onProgress: (completed, total) => {
           const progressCircle = downloadBtn.querySelector('.download-progress-circle');
@@ -346,19 +349,19 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
   const exportMenu = createExportMenu({
     translate,
     onExportDocx: () => withThemeExport(exportDocxFromToolbar),
-    onExportEpub: () => withThemeExport(exportEpubFromToolbar),
-    onExportHtml: () => withThemeExport(exportHtmlFromToolbar),
+    onExportEpub: () => withThemeExport(exportEpubFromToolbar, true),
+    onExportHtml: () => withThemeExport(exportHtmlFromToolbar, true),
     onSaveFile: () => triggerSaveFile(),
-    onPrint: () => withThemeExport(triggerPrint),
+    onPrint: () => withThemeExport(triggerPrint, true),
     getThemeLabel: options.themeLabel,
     getPrintDisabledTitle: () => isPrintAvailable() ? null : translate('toolbar_print_disabled_title'),
   });
 
-  async function withThemeExport(run: () => Promise<void>) {
-    const release = options.beginThemeExport?.();
-    if (release === null) return;
-    try { await run(); }
-    finally { release?.(); }
+  async function withThemeExport(run: (snapshot?: ToolbarExportSnapshot) => Promise<void>, snapshotDom = false) {
+    const snapshot = await options.beginThemeExport?.(snapshotDom);
+    if (snapshot === null) return;
+    try { await run(snapshot); }
+    finally { snapshot?.release(); }
   }
 
   function getScrollContainer(): HTMLElement | null {
@@ -683,7 +686,7 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
   /**
    * Run a whole-book export (DOCX, EPUB or PDF) with the button progress ring.
    */
-  async function runBookExport(kind: 'docx' | 'epub' | 'pdf'): Promise<void> {
+  async function runBookExport(kind: 'docx' | 'epub' | 'pdf', renderer?: PluginRenderer): Promise<void> {
     const btn = document.getElementById('book-export-btn') as HTMLButtonElement | null;
     if (!btn || btn.disabled) {
       return;
@@ -731,7 +734,7 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
       };
 
       if (kind === 'docx') {
-        const result = await onExportBookDocx!({ onProgress });
+        const result = await onExportBookDocx!({ onProgress, renderer });
         setBookExportProgressRatio(btn, progressModel.complete());
         if (!result.success) {
           const detail = result.error ? `: ${result.error}` : '';
@@ -742,7 +745,7 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
           alert(translate('book_export_skipped_pages', [String(result.skippedCount)]));
         }
       } else if (kind === 'epub') {
-        const result = await onExportBookEpub!({ onProgress });
+        const result = await onExportBookEpub!({ onProgress, renderer });
         setBookExportProgressRatio(btn, progressModel.complete());
         if (!result.success) {
           const detail = result.error ? `: ${result.error}` : '';
@@ -753,7 +756,7 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
           alert(translate('book_export_skipped_pages', [String(result.skippedCount)]));
         }
       } else {
-        const result = await onExportBookPdf!({ onProgress });
+        const result = await onExportBookPdf!({ onProgress, renderer });
         setBookExportProgressRatio(btn, progressModel.complete());
         if (!result.success) {
           const detail = result.error ? `: ${result.error}` : '';
@@ -797,15 +800,15 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
         items: [
           ...(onExportBookDocx ? [{
             label: translate('book_export_docx'),
-            onSelect: () => withThemeExport(() => runBookExport('docx')),
+            onSelect: () => withThemeExport(snapshot => runBookExport('docx', snapshot?.renderer)),
           }] : []),
           ...(onExportBookEpub ? [{
             label: translate('book_export_epub'),
-            onSelect: () => withThemeExport(() => runBookExport('epub')),
+            onSelect: () => withThemeExport(snapshot => runBookExport('epub', snapshot?.renderer)),
           }] : []),
           ...(onExportBookPdf ? [{
             label: translate('book_export_pdf'),
-            onSelect: () => withThemeExport(() => runBookExport('pdf')),
+            onSelect: () => withThemeExport(snapshot => runBookExport('pdf', snapshot?.renderer)),
           }] : []),
         ],
       });
@@ -834,14 +837,14 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
     void deliverFile({ filename: target.filename, mimeType: target.mimeType, content: fileContent });
   }
 
-  async function triggerPrint(): Promise<void> {
-    const contentDiv = document.getElementById('markdown-page') as HTMLElement | null;
+  async function triggerPrint(snapshot?: ToolbarExportSnapshot): Promise<void> {
+    const contentDiv = snapshot ? snapshot.container : document.getElementById('markdown-page');
     if (!contentDiv) {
       return;
     }
 
     try {
-      await printElement(contentDiv, document.title || getFilenameFromURL());
+      await printElement(contentDiv, snapshot?.title ?? (document.title || getFilenameFromURL()));
     } catch (error) {
       const errMsg = error instanceof Error ? error.message : String(error);
       if (errMsg === PRINT_BLOCKED_BY_SANDBOX) {
@@ -1073,6 +1076,11 @@ export function generateToolbarHTML(options: GenerateToolbarHTMLOptions): string
           ${options.enableDocumentTheme ? `<button id="document-theme-btn" class="toolbar-btn" title="${escapeHtml(translate('settings_theme_label'))}" aria-label="${escapeHtml(translate('settings_theme_label'))}" aria-haspopup="dialog" hidden>
             <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
               <circle cx="10" cy="10" r="6.5"/><path d="M10 3.5a6.5 6.5 0 0 1 0 13Z" fill="currentColor" stroke="none"/>
+            </svg>
+          </button><button id="mermaid-appearance-btn" class="toolbar-btn" aria-haspopup="dialog" hidden>
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <rect x="7" y="2.5" width="6" height="5" rx="1"/><rect x="2.5" y="12.5" width="6" height="5" rx="1"/>
+              <rect x="11.5" y="12.5" width="6" height="5" rx="1"/><path d="M10 7.5v2.5m-4.5 2.5V10h9v2.5"/>
             </svg>
           </button>` : ''}
           ${enableRemarkMode ? `

@@ -15,3 +15,4 @@ import './slidev.test.ts';
 import './workspace-file-switch.test.ts';
 import './openapi.test.ts';
 import './document-themes.test.ts';
+import './mermaid-appearance.test.ts';

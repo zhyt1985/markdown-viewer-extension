@@ -22,11 +22,12 @@ const { createAnnotationStore, readAnnotationText, writeAnnotationText } = requi
 const { ANNOTATION_DEFAULTS, validAnnotationPreferences, formatExportText, serializeAnnotations } = require('./annotation-data.cjs');
 const { desktopText, desktopFilename, resolveDesktopLocale } = require('./desktop-locale.cjs');
 const { launchPaths, localPath, createOpenInbox } = require('./open-inbox.cjs');
-const { resolveLink } = require('./local-navigation.cjs');
+const { resolveLink, findSummary } = require('./local-navigation.cjs');
 const { pdfOptions } = require('./pdf-options.cjs');
 const manifest = require('./app-manifest.json');
 const readingFontDefaults = require('./reading-font-defaults.json');
 const { documentThemeCandidates, documentThemeScheme, readDocumentThemePreferences } = require('./document-theme.cjs');
+const { mermaidCacheIdentity, readMermaidPreferences } = require('./mermaid-appearance.cjs');
 const pdfRenderSettings = require('./settings-schema.json').settings.filter(rule => rule.render || rule.key === 'preferredLocale');
 function validReadingFont(value) {
   return value&&typeof value==='object'&&!Array.isArray(value)
@@ -88,6 +89,7 @@ else {
 }
 const grants = new Map();
 const resourceGrant = document => ({ source: document.source, resourceRoot: document.resourceRoot, resourceFolders: [...(document.resourceFolders || [])] });
+const summaryScope = (document, summary) => createHash('sha256').update(JSON.stringify([document.resourceRoot, summary.directory, summary.source])).digest('hex');
 const sourcePaths = new Set();
 const documentIds = new Set();
 const documents = new Map();
@@ -587,7 +589,7 @@ if(ownsInstance)app.whenReady().then(async () => {
       livePreview: typeof stored?.livePreview === 'boolean' ? stored.livePreview : true,
       scrollSync: typeof stored?.scrollSync === 'boolean' ? stored.scrollSync : true,
       readingFont:validReadingFont(stored?.readingFont)?stored.readingFont:{...readingFontDefaults},readingFontDefaults:{...readingFontDefaults},
-      annotations: validAnnotationPreferences(stored?.annotations) ? stored.annotations : ANNOTATION_DEFAULTS };
+      annotations: validAnnotationPreferences(stored?.annotations) ? { ...ANNOTATION_DEFAULTS, ...stored.annotations } : ANNOTATION_DEFAULTS };
   });
   ipcMain.handle('desktop:annotations', (event, operation, payload) => {
     assertSender(event);
@@ -655,7 +657,15 @@ if(ownsInstance)app.whenReady().then(async () => {
     // engines keep rendering until dependency revision tracking is implemented.
     const cacheable = ['mermaid', 'dot'].includes(renderType) && typeof input === 'string'
       && !/(?:https?:|file:|documd:|data:|href|src|url\(|image)/i.test(input);
-    const key = createHash('sha256').update(JSON.stringify([renderType, input, themeConfig, documentVersion])).digest('hex');
+    let cacheTheme = themeConfig;
+    if (renderType !== 'mermaid' && themeConfig?.mermaid) {
+      const { mermaid, ...sharedTheme } = themeConfig;
+      cacheTheme = sharedTheme;
+    }
+    const cacheFields = [renderType, input, cacheTheme, documentVersion];
+    const mermaidKey = renderType === 'mermaid' ? mermaidCacheIdentity(themeConfig) : undefined;
+    if (mermaidKey) cacheFields.push(mermaidKey);
+    const key = createHash('sha256').update(JSON.stringify(cacheFields)).digest('hex');
     const task = isExport ? exportTask : null;
     const revision = previewRevision;
     const isCurrent = () => isExport ? exportTask === task && !task.canceled && !task.worker.isDestroyed()
@@ -971,12 +981,15 @@ if(ownsInstance)app.whenReady().then(async () => {
     if(!current||payload?.documentId!==current.documentId||payload.documentVersion!==current.documentVersion)throw Error('Stale link request');
     if(isReadOnly(current))throw Error(ui("此文件以只读方式打开"));
     let resolved;
-    if(payload.summary===true){
+    if(payload.summary===true||payload.fromSummary===true){
       if(current.untitled)throw Error(ui("请先打开本机文档或工作区"));
-      resolved={source:await within(current.resourceRoot,path.join(current.resourceRoot,'SUMMARY.md')),anchor:''};
-    } else if(payload.fromSummary===true){
-      if(current.untitled||payload.summaryScope!==createHash('sha256').update(current.resourceRoot).digest('hex'))throw Error(ui("章节目录范围已变化，请刷新目录"));
-      resolved=await resolveLink({...current,directory:current.resourceRoot},payload.href.startsWith('#')?`SUMMARY.md${payload.href}`:payload.href);
+      const summary=await findSummary(current);
+      if(!summary)throw Error(ui("未找到 SUMMARY.md。请将它放在当前文档同目录，或从包含它的工作区打开文档。"));
+      if(payload.summary===true)resolved={source:summary.source,anchor:''};
+      else {
+        if(payload.summaryScope!==summaryScope(current,summary))throw Error(ui("章节目录范围已变化，请刷新目录"));
+        resolved=await resolveLink({...current,directory:summary.directory},typeof payload.href==='string'&&payload.href.startsWith('#')?`SUMMARY.md${payload.href}`:payload.href);
+      }
     } else resolved=await resolveLink(current,payload.href);
     if(resolved.sameDocument)return {...descriptor(current),tabs:tabs(),jumpAnchor:resolved.anchor};
     const document=await prepareDocument(resolved.source,{resourceRoot:current.resourceRoot,workspaceId:current.workspaceId});
@@ -987,13 +1000,15 @@ if(ownsInstance)app.whenReady().then(async () => {
     assertSender(event);
     const selected=current;
     if(!selected||selected.untitled||isReadOnly(selected)||payload?.documentId!==selected.documentId)throw Error(ui("请先打开已保存的本机文档"));
-    const source=await within(selected.resourceRoot,path.join(selected.resourceRoot,'SUMMARY.md'));
+    const summary=await findSummary(selected);
+    if(!summary)return null;
+    const {source,directory}=summary;
     const id=createHash('sha256').update(process.platform==='win32'?source.toLowerCase():source).digest('hex');
     const draft=documents.get(id);
     const markdown=draft?.dirty?draft.markdown:(await readDocument(selected.resourceRoot,source,draft?.format?.encoding||draft?.encoding)).markdown;
     if(Buffer.byteLength(markdown)>256*1024)throw Error(ui("SUMMARY 目录超过 256 KiB，请缩小目录"));
     if(current?.documentId!==selected.documentId)throw Error(ui("文档已切换，请刷新目录"));
-    return {markdown,root:selected.resourceRoot,scope:createHash('sha256').update(selected.resourceRoot).digest('hex'),documentId:selected.documentId};
+    return {markdown,root:directory,scope:summaryScope(selected,summary),documentId:selected.documentId};
   });
   async function closeTabs(mode,id) {
     if(!['current','others','all'].includes(mode))throw Error('Invalid tab close operation');
@@ -1186,8 +1201,14 @@ if(ownsInstance)app.whenReady().then(async () => {
       const savedSettings = settingsSnapshot.markdownViewerSettings || {};
       const resolvedTheme = themeId ?? documentThemeCandidates(readDocumentThemePreferences(savedSettings), nativeTheme.shouldUseDarkColors)[0];
       const renderSettings = { ...savedSettings, themeId: resolvedTheme, documentThemeMode: 'fixed' };
+      const mermaid = readMermaidPreferences(savedSettings);
+      renderSettings.mermaidPalette = mermaid.palette;
+      renderSettings.mermaidLook = mermaid.look;
       settingsSnapshot.markdownViewerSettings = renderSettings;
-      const settingsKey = JSON.stringify(pdfRenderSettings.map(rule => renderSettings[rule.key] ?? rule.default));
+      const settingsKey = JSON.stringify([
+        ...pdfRenderSettings.map(rule => renderSettings[rule.key] ?? rule.default),
+        task.snapshot.slidev ? null : mermaid,
+      ]);
       if (cachedPreview && cachedPreview.settingsKey !== settingsKey) throw Error(ui('主题或排版已变化，请重新生成分页预览。'));
       const previewBytes = cachedPreview?.bytes;
       const result = preview ? null : format === 'assets' ? await dialog.showOpenDialog(window, {

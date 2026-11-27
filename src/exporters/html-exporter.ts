@@ -204,7 +204,7 @@ export async function exportToHtml(options: HtmlExportOptions): Promise<HtmlExpo
     // chapter exports serialize .book-chapter containers inside
     // #book-print-root — their content roots already carry their own classes
     // and must NOT be overwritten by the live page's state.
-    if (container.closest('#markdown-page')) {
+    if (container.isConnected && container.closest('#markdown-page')) {
       preserveContentRootState(clonedContainer);
     }
     reportStep();

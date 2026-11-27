@@ -34,9 +34,10 @@ export interface AnnotationPreferences {
   style: HighlightStyle;
   visible: boolean;
   closeAfterCopy: boolean;
+  showOnSelection: boolean;
 }
 export const ANNOTATION_DEFAULTS: AnnotationPreferences = {
-  color: 'yellow', style: 'background', visible: true, closeAfterCopy: false,
+  color: 'yellow', style: 'background', visible: true, closeAfterCopy: false, showOnSelection: true,
 };
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -94,8 +95,13 @@ export function validAnnotationRecord(value: unknown): value is AnnotationRecord
     && Array.isArray(value.annotations) && value.annotations.length <= MAX_ANNOTATIONS
     && value.annotations.every(validAnnotation) && new Set(value.annotations.map(item => item.id)).size === value.annotations.length;
 }
-export function validAnnotationPreferences(value: unknown): value is AnnotationPreferences {
-  return record(value) && Object.keys(value).length === 4
+type StoredAnnotationPreferences = Omit<AnnotationPreferences, 'showOnSelection'> & { showOnSelection?: boolean };
+
+export function validAnnotationPreferences(value: unknown): value is StoredAnnotationPreferences {
+  if (!record(value)) return false;
+  const hasPopupPreference = Object.prototype.hasOwnProperty.call(value, 'showOnSelection');
+  return Object.keys(value).length === (hasPopupPreference ? 5 : 4)
     && COLORS.includes(value.color as RemarkColor) && STYLES.includes(value.style as HighlightStyle)
-    && typeof value.visible === 'boolean' && typeof value.closeAfterCopy === 'boolean';
+    && typeof value.visible === 'boolean' && typeof value.closeAfterCopy === 'boolean'
+    && (!hasPopupPreference || typeof value.showOnSelection === 'boolean');
 }

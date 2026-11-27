@@ -41,7 +41,7 @@ export function documentAssets(content: HTMLElement, diagnostics: RenderDiagnost
     };
     if (placeholder) meta.error = 'the block was never rendered';
     else if (error) meta.error = reasons.get(blockId) || (node.textContent || '').trim().replace(/\s+/g, ' ') || 'the block failed to render';
-    assets.push({ meta, image, vector: diagram && hash ? getDiagramExport(hash) : undefined });
+    assets.push({ meta, image, vector: diagram && hash ? getDiagramExport(hash, node) : undefined });
   }
   return assets;
 }

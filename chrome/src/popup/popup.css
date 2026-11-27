@@ -621,6 +621,9 @@ label {
   padding:7px 0;
 }
 #document-theme-controls select { width:55%; }
+#mermaid-appearance-settings { margin:14px 0; }
+#mermaid-appearance-settings .mermaid-appearance-control { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:8px 0; }
+#mermaid-appearance-settings select { width:55%; }
 .settings-row[hidden] { display:none; }
 .settings-row {
   display: flex;

@@ -16,6 +16,9 @@ import { buildPrintCss } from '../../src/ui/print-utils';
 import { LAYOUT_MAX_WIDTHS } from '../../src/ui/layout-presets';
 import { clearRenderDiagnostics, getRenderDiagnostics } from '../../src/core/render-diagnostics';
 import { clearDiagramExports, getDiagramExport } from '../../src/ui/diagram-export-registry';
+import { keepDiagramScroll, mermaidFigureNotes, refreshMermaidFigures } from '../../src/ui/mermaid-figures';
+import { describeMermaidAppearance, openMermaidAppearanceDialog } from '../../src/ui/mermaid-appearance-controls';
+import { readMermaidPreferences, sameMermaidPreferences, type MermaidPreferences } from '../../src/utils/mermaid-appearance';
 import DocxExporter from '../../src/exporters/docx-exporter';
 import { exportToHtml } from '../../src/exporters/html-exporter';
 import { assetAsPng, inspectDocumentAssets, readAsset, type AssetFormat } from './document-assets';
@@ -142,8 +145,8 @@ class DesktopSettings extends SettingsService {
           || (values.darkThemeId !== undefined && documentThemeScheme(values.darkThemeId) !== 'dark')) {
         throw Error('Unsupported document theme');
       }
-      const current = await this.getAll();
-      await storage.set({ markdownViewerSettings: { ...current, ...values } });
+      if (exportSettings) throw Error('Export settings are read-only');
+      await channel!.send('SETTINGS_PATCH', { settings: values });
     });
     this.writes = pending.catch(() => {});
     return pending;
@@ -493,6 +496,7 @@ async function snapshotDom(selected: DocumentInput, prepared?: PreparedTheme) {
   check();
   if(location.hostname==='viewer')await sizeDisplayDiagrams(container,check);
   check();
+  updateMermaidNotes(container);
   diagramPreview?.decorate();
   if (channel) for (const image of container.querySelectorAll<HTMLImageElement>('img')) {
     if (!image.closest('.diagram-block, a[href], button') && !image.hasAttribute('tabindex')) image.tabIndex = 0;
@@ -601,7 +605,7 @@ function imageContext(image: HTMLImageElement, selected?: DocumentInput | null) 
   const block = image.closest<HTMLElement>('.diagram-block');
   const diagram = !standalone && Boolean(block || image.dataset.pluginRendered === 'true');
   const hash = block?.dataset.sourceHash || image.dataset.sourceHash;
-  const vector = diagram && hash ? getDiagramExport(hash) : undefined;
+  const vector = diagram && hash ? getDiagramExport(hash, block) : undefined;
   const formats: AssetFormat[] = diagram ? ['png'] : ['original'];
   if (vector?.svg) formats.push('svg');
   if (vector?.drawioXml) formats.push('drawio');
@@ -650,6 +654,30 @@ async function previewDocumentTheme(selected: DocumentInput, prepared: PreparedT
     viewer.finishPreview(anchor, top);
     document.dispatchEvent(new Event('desktop:rendered'));
   }
+}
+
+function updateMermaidNotes(root: HTMLElement): string[] {
+  return mermaidFigureNotes(root, appearance => describeMermaidAppearance(appearance, i18n.getUILanguage()));
+}
+
+function renderMermaidWithAppearance(document: DocumentInput, code: string, config: RendererThemeConfig) {
+  return window.desktop.render({ renderType: 'mermaid', input: code, themeConfig: config,
+    documentId: document.documentId, documentVersion: document.documentVersion });
+}
+
+async function refreshMermaidAppearance(values: MermaidPreferences, active: () => boolean) {
+  const root = document.getElementById('markdown-content')!;
+  if (!theme || !hasDocument || input.slidev || (input.readOnly && input.diagramType !== 'mermaid')) return { notes: [], failures: 0 };
+  const selected = input;
+  const config = { ...theme, mermaid: values };
+  theme = config;
+  const failures = await refreshMermaidFigures(root, values,
+    code => renderMermaidWithAppearance(selected, code, config), () => input === selected && theme === config && active(),
+    change => keepDiagramScroll(root, document.getElementById('reader'), change), old => {
+      if (displayImages.delete(old.src)) URL.revokeObjectURL(old.src);
+      displayOriginals.delete(old);
+    });
+  return { failures, notes: active() ? updateMermaidNotes(root) : [] };
 }
 const viewer = {
   tableContext,
@@ -725,6 +753,11 @@ const viewer = {
   resolveThemePreferences: documentThemeCandidates,
   hasDocumentThemeChanged,
   previewDocumentTheme,
+  readMermaidPreferences,
+  sameMermaidPreferences,
+  openMermaidAppearanceDialog,
+  refreshMermaidAppearance,
+  renderMermaidSample: (code: string, values: MermaidPreferences) => renderMermaidWithAppearance(input, code, { ...theme, mermaid: values }),
   documentTheme: () => documentTheme,
   usedThemeFallback: () => usedThemeFallback,
   isSystemDark: () => systemDark,
@@ -817,8 +850,9 @@ const viewer = {
       diagramPreview=setupDiagramPreview([
         content, document.getElementById('image-file-view')!,
       ],image=>{
-        const hash=image.dataset.sourceHash||image.closest<HTMLElement>('.diagram-block')?.dataset.sourceHash;
-        const svg=hash?getDiagramExport(hash)?.svg:undefined;
+        const figure=image.closest<HTMLElement>('.diagram-block');
+        const hash=image.dataset.sourceHash||figure?.dataset.sourceHash;
+        const svg=hash?getDiagramExport(hash,figure)?.svg:undefined;
         return {source:svg||displayOriginals.get(image)||image.src,vector:Boolean(svg)};
       });
     }

@@ -140,8 +140,19 @@ html,body { margin:0!important; padding:0!important; height:100%; overflow:hidde
 #document-theme-dialog > footer { align-items:center; padding:10px 12px; }
 #document-theme-status { margin:0 auto 0 0; font-size:11px; overflow-wrap:anywhere; color:var(--shell-muted); }
 #document-theme-open { font-size:12px; }
+#mermaid-appearance-open { font-size:12px; }
+#mermaid-appearance-dialog { width:min(390px,calc(100vw - 36px)); padding:18px; max-height:calc(100vh - 48px); overflow:auto; }
+#mermaid-appearance-dialog h2 { margin:0 0 12px; font-size:17px; }
+#mermaid-appearance-dialog .mermaid-appearance-control { display:grid; grid-template-columns:minmax(58px,auto) 1fr; align-items:center; gap:12px; margin:8px 0; }
+#mermaid-appearance-dialog select { width:100%; min-width:0; }
+#mermaid-appearance-dialog .mermaid-appearance-sample:not([hidden]) { display:block; box-sizing:border-box; width:100%; max-height:145px; object-fit:contain; padding:8px; margin:12px auto; border-radius:6px; background:#fff; }
+#mermaid-appearance-dialog .mermaid-appearance-sample[data-dark="true"] { background:#1f2020; }
+#mermaid-appearance-dialog :is(.mermaid-appearance-notes,p) { font-size:12px; margin:8px 0; }
+#mermaid-appearance-dialog p:empty { display:none; }
+#mermaid-appearance-dialog footer { padding:8px 0 0; }
 #desktop-app[data-mode="source"] :is(#document-theme-open,#document-theme-menu) { display:none; }
-@media(max-width:1023px) { #document-theme-open { display:none; } }
+#desktop-app[data-mode="source"] :is(#mermaid-appearance-open,#mermaid-appearance-menu) { display:none; }
+@media(max-width:1023px) { :is(#document-theme-open,#mermaid-appearance-open) { display:none; } }
 
 #open-notice { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; background:var(--shell-warning-bg); color:var(--shell-warning); max-height:160px; overflow:auto; }#open-notice-text { white-space:pre-wrap; overflow-wrap:anywhere; }#open-notice button { flex-shrink:0; }#drop-overlay { position:fixed; inset:48px 8px 36px; z-index:1000; pointer-events:none; display:flex; align-items:center; justify-content:center; border:2px dashed var(--shell-accent); border-radius:12px; background:color-mix(in srgb,var(--shell-bg) 93%,transparent); }#drop-overlay>div { display:flex; flex-direction:column; align-items:center; gap:12px; padding:28px; border-radius:12px; background:var(--shell-surface); box-shadow:0 8px 40px #0002; }#drop-overlay strong { font-size:18px; }#drop-overlay span { font-size:12px; color:var(--shell-muted); }
 
@@ -191,6 +202,21 @@ html,body { margin:0!important; padding:0!important; height:100%; overflow:hidde
 #markdown-content mark[data-desktop-remark] { color:inherit; }
 
 #reading-open { min-width:42px; flex-shrink:0; font-variant-numeric:tabular-nums; }
+#document-statistics-open { flex-shrink:0; white-space:nowrap; font-variant-numeric:tabular-nums; }
+#document-statistics-open[aria-expanded="true"] { background:var(--shell-selected); color:var(--shell-accent); }
+#document-statistics-compact { display:none; }
+#document-statistics-panel { box-sizing:border-box; width:256px; max-width:calc(100vw - 28px); padding:2px 6px 4px; }
+#document-statistics-panel header { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+#document-statistics-panel header button { min-height:26px; min-width:26px; justify-content:center; padding:3px; }
+#document-statistics-title { margin:0; font-size:13px; font-weight:600; }
+#document-statistics-panel dl { margin:0; }
+#document-statistics-panel dl > div { display:grid; grid-template-columns:1fr auto; gap:2px 10px; padding:6px 0; border-top:1px solid var(--shell-line); font-size:12px; }
+#document-statistics-panel dd { margin:0; font-weight:600; font-variant-numeric:tabular-nums; }
+#document-statistics-panel .statistics-rule { grid-column:1 / -1; color:var(--shell-muted); font-size:11px; font-weight:400; }
+@media(max-width:1023px) {
+  #document-statistics-summary { display:none; }
+  #document-statistics-compact { display:inline; }
+}
 [data-shell-menu="reading"] [aria-checked="true"],[data-shell-action="focus"][aria-pressed="true"] {
   color:var(--shell-accent); background:var(--shell-selected);
 }

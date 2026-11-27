@@ -30,13 +30,13 @@ type LaunchPersistentContextOptions = NonNullable<Parameters<typeof chromium.lau
 
 export const SKIP_EXT = process.env.MV_SKIP_EXT_TESTS === '1';
 
-/** Built unpacked extension (`npm run build:chrome`). */
-export const EXT_DIR = path.resolve('dist/chrome');
+/** Built unpacked Chromium extension. Set MV_EXT_DIR to exercise the Edge package. */
+export const EXT_DIR = path.resolve(process.env.MV_EXT_DIR?.trim() || 'dist/chrome');
 
 /** Fail fast with the actionable message the suites used to inline. */
 export function assertExtensionBuilt(): void {
   if (!fs.existsSync(path.join(EXT_DIR, 'manifest.json'))) {
-    throw new Error('dist/chrome missing — run "node chrome/build.js" first');
+    throw new Error(`Missing extension manifest in ${EXT_DIR}. Build the selected extension first.`);
   }
 }
 

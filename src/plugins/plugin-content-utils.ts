@@ -253,7 +253,7 @@ export function createRemarkPlugin(
                 
                 // If renderer returns null (e.g., empty content), skip rendering
                 if (renderResult) {
-                  replacePlaceholderWithImage(id, renderResult, plugin.type, isInline, sourceHash as string);
+                  replacePlaceholderWithImage(id, renderResult, plugin.type, isInline, sourceHash as string, code || '');
                 } else {
                   // Remove placeholder element if content is empty
                   const placeholder = document.getElementById(id);

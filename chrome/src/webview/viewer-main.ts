@@ -14,7 +14,11 @@ import themeManager from '../../../src/utils/theme-manager';
 import { loadAndApplyTheme } from '../../../src/utils/theme-to-css';
 import { documentThemeCandidates, hasDocumentThemeChanged, readDocumentThemePreferences, type DocumentThemePreferences } from '../../../src/utils/document-theme';
 import { mountDocumentThemeControls } from '../../../src/ui/popup/document-theme-controls';
-import { saveBrowserDocumentThemes } from '../../../src/ui/popup/storage-helper';
+import { saveBrowserDocumentThemes, saveBrowserMermaid } from '../../../src/ui/popup/storage-helper';
+import { describeMermaidAppearance, mermaidAppearanceTitle, openMermaidAppearanceDialog } from '../../../src/ui/mermaid-appearance-controls';
+import { keepDiagramScroll, mermaidFigureNotes, refreshMermaidFigures } from '../../../src/ui/mermaid-figures';
+import { readMermaidPreferences, sameMermaidPreferences, type MermaidPreferences, type MermaidSettingsPatch } from '../../../src/utils/mermaid-appearance';
+import { syncBlockHtmlFromDOM } from '../../../src/core/viewer/viewer-controller';
 import { wrapFileContent } from '../../../src/utils/file-wrapper';
 import { buildCodeReadingRender } from '../../../src/utils/code-preview';
 import { isOpenapiFile } from '../../../src/utils/openapi';
@@ -28,7 +32,7 @@ import { getWebExtensionApi } from '../../../src/utils/platform-info';
 import { getTableLayout, getImageLayout, getDiagramLayout, exportViewerDocument } from '../../../src/core/viewer/viewer-host';
 import type { ViewerExportFormat } from '../../../src/core/viewer/viewer-host';
 
-import type { PluginRenderer, RendererThemeConfig, PlatformAPI } from '../../../src/types/index';
+import type { PluginRenderer, RendererThemeConfig, PlatformAPI, ToolbarExportSnapshot } from '../../../src/types/index';
 
 import { escapeHtml } from '../../../src/core/markdown-utils';
 import {
@@ -361,6 +365,10 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
   let lastScrollLine = 0;
   let currentThemeId: string | null = null;
   let themePreferences = readDocumentThemePreferences();
+  let mermaidSaved = readMermaidPreferences({});
+  let mermaidPanel: ReturnType<typeof openMermaidAppearanceDialog> | null = null;
+  let mermaidRevision = 0;
+  const exportPreparation = new Set<Promise<void>>();
   let themeCommands = Promise.resolve();
   let themeSwitches = 0;
   let themeRequest = 0;
@@ -469,6 +477,9 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
       toolbarManager?.setLayoutControlVisible(resolvedMode === 'rendered');
       const themeButton = document.getElementById('document-theme-btn');
       if (themeButton) themeButton.hidden = resolvedMode !== 'rendered' || !isSourceToggleSupportedForCurrentFile();
+      const mermaidButton = document.getElementById('mermaid-appearance-btn');
+      const selected = getViewerSnapshot()?.document;
+      if (mermaidButton) mermaidButton.hidden = resolvedMode !== 'rendered' || !(selected?.format === 'markdown' || selected?.language === 'mermaid');
     } catch (error) {
       logThenPermissionError('presentation.toolbarState.failed', error, { resolvedMode });
     }
@@ -989,19 +1000,18 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
 
   // Get saved state early to prevent any flashing
   const initialState = await getFileState();
-  const initialToolbarMarkdown = (() => {
-    if (htmlConverted) {
-      return rawContent;
-    }
+  function exportMarkdown(content: string) {
+    if (htmlConverted) return content;
     const documentLocation = getViewerDocumentLocation();
     // An OpenAPI file renders as a reference, so the toolbar's raw-markdown
     // fallback is the reference wrapper — not a plain YAML fence.
-    if (isOpenapiFile(rawContent, documentLocation)) {
-      return wrapFileContent(rawContent, documentLocation);
+    if (isOpenapiFile(content, documentLocation)) {
+      return wrapFileContent(content, documentLocation);
     }
-    const codeReading = buildCodeReadingRender(rawContent, documentLocation);
-    return codeReading ? codeReading.markdown : wrapFileContent(rawContent, documentLocation);
-  })();
+    const codeReading = buildCodeReadingRender(content, documentLocation);
+    return codeReading ? codeReading.markdown : wrapFileContent(content, documentLocation);
+  }
+  const initialToolbarMarkdown = exportMarkdown(rawContent);
 
   // Layout configurations
   const layoutTitles: LayoutTitles = {
@@ -1072,7 +1082,7 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
       });
     },
     enableSourceToggle: true,
-    onExportBookDocx: async ({ onProgress }) => {
+    onExportBookDocx: async ({ onProgress, renderer = pluginRenderer }) => {
       const pages = getGitbookNavItems();
       if (pages.length === 0) {
         return { success: false, error: 'No book pages found' };
@@ -1085,11 +1095,11 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
         bookTitle,
         filename: exportName || getDocumentFilename(),
         fetchPage: fetchBookPage,
-        renderer: pluginRenderer,
+        renderer,
         onProgress,
       });
     },
-    onExportBookEpub: async ({ onProgress }) => {
+    onExportBookEpub: async ({ onProgress, renderer = pluginRenderer }) => {
       const pages = getGitbookNavItems();
       if (pages.length === 0) {
         return { success: false, error: 'No book pages found' };
@@ -1107,7 +1117,7 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
         bookTitle,
         filename: exportName || getDocumentFilename(),
         fetchPage: fetchBookPage,
-        renderer: pluginRenderer,
+        renderer,
         translate,
         tableLayout,
         imageLayout,
@@ -1119,7 +1129,7 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
         documentService: platform.document,
       });
     },
-    onExportBookPdf: async ({ onProgress }) => {
+    onExportBookPdf: async ({ onProgress, renderer = pluginRenderer }) => {
       const pages = getGitbookNavItems();
       if (pages.length === 0) {
         return { success: false, error: 'No book pages found' };
@@ -1132,7 +1142,7 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
       const rendered = await renderBookForPrint({
         pages,
         fetchPage: fetchBookPage,
-        renderer: pluginRenderer,
+        renderer,
         translate,
         tableLayout,
         imageLayout,
@@ -1140,7 +1150,7 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
         onProgress,
       });
       try {
-        await printElement(rendered.container, getGitbookBookTitle() || document.title, BOOK_PRINT_CSS);
+        await printElement(rendered.container, getGitbookBookTitle() || document.title, BOOK_PRINT_CSS, chromiumThemes);
         return { success: true };
       } catch (error) {
         const errMsg = error instanceof Error ? error.message : String(error);
@@ -1217,6 +1227,11 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
   });
   if (chromiumThemes) {
     document.getElementById('document-theme-btn')?.addEventListener('click', () => { void openThemeDialog(); });
+    const launcher = document.getElementById('mermaid-appearance-btn');
+    if (launcher) {
+      labelMermaidLauncher();
+      launcher.addEventListener('click', () => { openMermaidPanel(launcher); });
+    }
   }
   if (!initialTocVisible) {
     document.body.classList.add('toc-hidden');
@@ -1313,6 +1328,11 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
         return;
       }
 
+      if (chromiumThemes) {
+        if (mermaidPanel) mermaidPanel.refresh();
+        else await syncSavedMermaid();
+      }
+
       logViewerDebug('surface.render.preview', {
         targetLine: effect.targetLine,
         openapi: Boolean(effect.renderModel.openapi),
@@ -1366,6 +1386,7 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
     if (chromiumThemes) {
       const values = await platform.storage.get(['markdownViewerSettings', 'selectedTheme']);
       themePreferences = readDocumentThemePreferences(values.markdownViewerSettings as Partial<DocumentThemePreferences>, values.selectedTheme);
+      mermaidSaved = readMermaidPreferences((values.markdownViewerSettings as MermaidSettingsPatch) ?? {});
       for (const id of documentThemeCandidates(themePreferences, systemTheme.matches)) {
         try { await loadAndApplyTheme(id); currentThemeId = id; break; }
         catch (error) { logThenPermissionError('theme.initial.failed', error, { themeId: id }); }
@@ -1639,8 +1660,20 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
     }
   }
 
-  async function renderMarkdown(content: string, savedScrollLine = 0, anchor?: string): Promise<void> {
+  function trackExportPreparation(work: Promise<void>): Promise<void> {
+    exportPreparation.add(work);
+    const settled = () => { exportPreparation.delete(work); };
+    void work.then(settled, settled);
+    return work;
+  }
+
+  function renderMarkdown(content: string, savedScrollLine = 0, anchor?: string): Promise<void> {
+    return trackExportPreparation(openRenderedDocument(content, savedScrollLine, anchor));
+  }
+
+  async function openRenderedDocument(content: string, savedScrollLine: number, anchor?: string): Promise<void> {
     const request = ++documentOpenRequest;
+    dismissMermaidPanel();
     if (themeDialog?.open) {
       themeDialog.close();
       await syncBrowserTheme();
@@ -1687,6 +1720,7 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
       throw new Error('[Viewer] viewer assembler not initialized');
     }
 
+    liveRawContent = content;
     await executeViewerCommand(
       'renderMarkdown.failed',
       () => viewerAssembler.openDocument({
@@ -1771,24 +1805,115 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
   }
 
   function syncBrowserTheme(): Promise<void> {
-    if (themeDialog?.open || themeExportUsers) {
+    if (themeDialog?.open || themeExportUsers || mermaidPanel) {
       themeUpdatePending = true;
       return Promise.resolve();
     }
     themeUpdatePending = false;
-    return queueBrowserTheme(documentThemeCandidates(themePreferences, systemTheme.matches));
+    return queueBrowserTheme(documentThemeCandidates(themePreferences, systemTheme.matches)).then(syncSavedMermaid);
   }
 
-  function beginThemeExport(): (() => void) | null {
-    if (themeDialog?.open || themeSwitches) return null;
-    themeExportUsers++;
-    return () => {
-      themeExportUsers--;
-      if (!themeExportUsers && themeUpdatePending) void syncBrowserTheme();
+  async function beginThemeExport(snapshotDom: boolean): Promise<ToolbarExportSnapshot | null> {
+    if (themeDialog?.open || mermaidPanel || themeExportUsers) return null;
+    const request = documentOpenRequest;
+    while (exportPreparation.size || themeSwitches) {
+      await Promise.allSettled([...exportPreparation, themeCommands]);
+    }
+    if (request !== documentOpenRequest || themeDialog?.open || mermaidPanel || themeExportUsers) return null;
+
+    const config = { ...platform.renderer.getThemeConfig(), mermaid: { ...mermaidSaved } };
+    const filename = getDocumentFilename();
+    const page = snapshotDom ? document.getElementById('markdown-page') : null;
+    const snapshot: ToolbarExportSnapshot = {
+      filename,
+      title: document.title || filename,
+      markdown: snapshotDom ? '' : exportMarkdown(liveRawContent),
+      container: page ? page.cloneNode(true) as HTMLElement : null,
+      renderer: {
+        render: (type, content) => type === 'mermaid'
+          ? platform.renderer.render(type, content, config)
+          : pluginRenderer.render(type, content),
+      },
+      release() {
+        themeExportUsers--;
+        if (themeUpdatePending) void syncBrowserTheme();
+        else void syncSavedMermaid();
+      },
     };
+    themeExportUsers++;
+    return snapshot;
   }
 
   function themeText(key: string) { return translate(key) || Localization.translate(key) || key; }
+
+  function labelMermaidLauncher() {
+    const launcher = document.getElementById('mermaid-appearance-btn');
+    const label = mermaidAppearanceTitle(Localization.getLocale());
+    launcher?.setAttribute('aria-label', label);
+    launcher?.setAttribute('title', label);
+  }
+
+  function setMermaidRendererConfig(values: MermaidPreferences) {
+    const config = { ...platform.renderer.getThemeConfig(), mermaid: values };
+    platform.renderer.setThemeConfig(config);
+    return config;
+  }
+
+  async function redrawMermaid(values: MermaidPreferences, active: () => boolean) {
+    const root = mountedViewerRoot;
+    const revision = ++mermaidRevision;
+    const documentRequest = documentOpenRequest;
+    const config = setMermaidRendererConfig(values);
+    const current = () => revision === mermaidRevision && documentRequest === documentOpenRequest && active();
+    if (!root || isCodeViewActive()) return { failures: 0, notes: [] };
+    const failures = await refreshMermaidFigures(root, values, code => platform.renderer.render('mermaid', code, config), current,
+      change => {
+        keepDiagramScroll(root, document.getElementById('markdown-wrapper'), change);
+        syncBlockHtmlFromDOM('');
+      });
+    const notes = current() ? mermaidFigureNotes(root, appearance => describeMermaidAppearance(appearance, Localization.getLocale())) : [];
+    return { failures, notes };
+  }
+
+  function syncSavedMermaid(): Promise<void> {
+    if (!chromiumThemes || mermaidPanel || themeDialog?.open || themeExportUsers || !currentThemeId) return Promise.resolve();
+    return trackExportPreparation(redrawMermaid(mermaidSaved, () => !mermaidPanel && !themeExportUsers)
+      .then(() => {}, error => { logThenPermissionError('mermaid.refresh.failed', error); }));
+  }
+
+  function dismissMermaidPanel(): void {
+    if (!mermaidPanel) return;
+    mermaidPanel.close();
+    ++mermaidRevision;
+    setMermaidRendererConfig(mermaidSaved);
+  }
+
+  function openMermaidPanel(launcher: HTMLElement): void {
+    if (mermaidPanel || launcher.hidden || themeDialog?.open || themeExportUsers || themeSwitches || !currentThemeId || isCodeViewActive()) return;
+    mermaidPanel = openMermaidAppearanceDialog({
+      launcher, locale: Localization.getLocale(), saved: mermaidSaved,
+      preview: async (values, code, current) => {
+        const config = { ...platform.renderer.getThemeConfig(), mermaid: values };
+        const [sample, figures] = await Promise.all([
+          platform.renderer.render('mermaid', code, config), redrawMermaid(values, current),
+        ]);
+        return { sample, ...figures };
+      },
+      save: async patch => {
+        await saveBrowserMermaid(patch);
+        const latest = await platform.settings.getAll().catch(() => null);
+        mermaidSaved = latest ? readMermaidPreferences(latest) : {
+          palette: patch.mermaidPalette ?? mermaidSaved.palette,
+          look: patch.mermaidLook ?? mermaidSaved.look,
+        };
+      },
+      onClose: () => {
+        mermaidPanel = null;
+        if (themeUpdatePending) void syncBrowserTheme();
+        else void syncSavedMermaid();
+      },
+    });
+  }
   function currentThemeLabel() {
     const item = themeCatalog?.find(theme => theme.id === currentThemeId);
     const label = item ? (!Localization.getLocale().startsWith('zh') ? item.name_en || item.name : item.name) : (currentThemeId || '');
@@ -1901,6 +2026,7 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
       await Localization.setPreferredLocale(locale);
       lastAppliedUiLocale = locale;
       toolbarManager.applyLocale();
+      labelMermaidLauncher();
       const contentContainer = document.getElementById('markdown-content');
       if (contentContainer) {
         applyCodeBlockCopyLocale(contentContainer, translate);
@@ -2018,6 +2144,12 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
             if (themeDialog?.open && !savingTheme) themeDialog.close();
             void syncBrowserTheme();
           }
+          const appearances = readMermaidPreferences((settings as MermaidSettingsPatch) ?? {});
+          if (!sameMermaidPreferences(mermaidSaved, appearances)) {
+            mermaidSaved = appearances;
+            if (mermaidPanel) mermaidPanel.updateSaved(appearances);
+            else void syncSavedMermaid();
+          }
         }
       });
     }
@@ -2026,7 +2158,12 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
   /**
    * Handle file content change (incremental update)
    */
-  async function handleFileChanged(newContent: string): Promise<void> {
+  function handleFileChanged(newContent: string): Promise<void> {
+    return trackExportPreparation(updateRenderedDocument(newContent));
+  }
+
+  async function updateRenderedDocument(newContent: string): Promise<void> {
+    const request = documentOpenRequest;
     try {
       getOrCreateMountedViewerAdapter();
     } catch (error) {
@@ -2036,14 +2173,14 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
       throw error;
     }
 
-    liveRawContent = newContent;
-
     if (!viewerAssembler) {
       throw new Error('[Viewer] viewer assembler not initialized');
     }
 
     const scrollLine = getCurrentScrollLine();
     await viewerAssembler.reportCurrentLine(scrollLine);
+    if (request !== documentOpenRequest) return;
+    liveRawContent = newContent;
     await executeViewerCommand(
       'fileChanged.failed',
       () => viewerAssembler.updateContent(newContent, scrollLine),
@@ -2064,6 +2201,7 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
       }
     }),
     renderSlidev: async (content) => {
+      dismissMermaidPanel();
       if (themeDialog?.open) {
         themeDialog.close();
         await syncBrowserTheme();
@@ -2091,21 +2229,20 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
     exportDocument: async (format, exportOptions) => {
       // Same behavior as the standalone preview toolbar's export menu:
       // DOCX / EPUB / HTML / PDF (print) / save raw file.
-      const page = document.getElementById('markdown-page') as HTMLElement | null;
-      const filename = exportOptions?.filename || getDocumentFilename();
-      const release = chromiumThemes ? beginThemeExport() : undefined;
-      if (release === null) throw Error(themeText('document_theme_preview'));
+      const snapshot = chromiumThemes && format !== 'save' ? await beginThemeExport(format !== 'docx') : undefined;
+      if (snapshot === null) throw Error(themeText('document_theme_preview'));
+      const filename = exportOptions?.filename || snapshot?.filename || getDocumentFilename();
       try {
         await exportViewerDocument({
           format,
-          markdown: liveRawContent,
+          markdown: snapshot?.markdown ?? liveRawContent,
           filename,
-          title: exportOptions?.title || document.title || filename,
-          container: page,
-          renderer: pluginRenderer,
+          title: exportOptions?.title || snapshot?.title || document.title || filename,
+          container: snapshot ? snapshot.container : document.getElementById('markdown-page'),
+          renderer: snapshot?.renderer ?? pluginRenderer,
           platform,
         });
-      } finally { release?.(); }
+      } finally { snapshot?.release(); }
     },
   };
 
