@@ -1,9 +1,9 @@
 {
   "name": "documd-desktop",
   "productName": "docu.md Desktop",
-  "version": "0.1.0-alpha.39",
+  "version": "0.1.0-beta.1",
   "appId": "io.documd.desktop",
-  "channel": "alpha",
+  "channel": "beta",
   "dataDirectory": "documd-desktop",
   "designVersion": "1.0"
 }

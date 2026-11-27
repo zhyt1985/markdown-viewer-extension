@@ -9,6 +9,34 @@ const manifest = JSON.parse(await fs.readFile(path.join(root, 'desktop/app-manif
 const electronVersion = (await import('electron/package.json', { with: { type: 'json' } })).default.version;
 const electronZipDir = process.env.DOCUMD_ELECTRON_ZIP_DIR;
 const filename = `electron-v${electronVersion}-${process.platform}-${process.arch}.zip`;
+const markdownType = 'net.daringfireball.markdown';
+const macOptions = {
+  extendInfo: {
+    CFBundleDocumentTypes: [{
+      CFBundleTypeName: 'Markdown Document',
+      CFBundleTypeRole: 'Editor',
+      LSHandlerRank: 'Alternate',
+      LSItemContentTypes: [markdownType],
+    }],
+    UTImportedTypeDeclarations: [{
+      UTTypeIdentifier: markdownType,
+      UTTypeDescription: 'Markdown Document',
+      UTTypeConformsTo: ['public.plain-text'],
+      UTTypeTagSpecification: {
+        'public.filename-extension': ['md', 'markdown'],
+        'public.mime-type': 'text/markdown',
+      },
+    }],
+  },
+  osxSign: {
+    identity: '-',
+    identityValidation: false,
+    preAutoEntitlements: false,
+    preEmbedProvisioningProfile: false,
+    optionsForFile: () => ({ entitlements: [], hardenedRuntime: false, timestamp: 'none' }),
+    continueOnError: false,
+  },
+};
 if (electronZipDir) {
   const checksums = (await import('electron/checksums.json', { with: { type: 'json' } })).default;
   const digest = createHash('sha256').update(await fs.readFile(path.join(electronZipDir, filename))).digest('hex');
@@ -27,6 +55,7 @@ try {
     win32metadata: { ProductName: manifest.productName, FileDescription: manifest.productName, InternalName: manifest.name },
     platform: process.platform, arch: process.arch,
     electronVersion,
+    ...(process.platform === 'darwin' ? macOptions : {}),
     ...(electronZipDir ? { electronZipDir } : {}),
     asar: true, overwrite: true,
   });

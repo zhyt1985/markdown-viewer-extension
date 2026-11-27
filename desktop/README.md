@@ -1,11 +1,10 @@
-# docu.md Desktop · Alpha development
+# docu.md Desktop · Beta development
 
 Electron development build for an independently runnable local Markdown viewer.
 The Windows x64 development app and packaged EXE have both been exercised locally.
-The current development version is **0.1.0-alpha.39** (see `app-manifest.json`).
-It is the formal product implementation in progress, not a stable release.
-For the packaged Apple silicon Mac build, see the
-[Alpha 39 macOS arm64 candidate guide](MACOS_ARM64_CANDIDATE.zh-CN.md).
+The current development version is **0.1.0-beta.1** (see `app-manifest.json`).
+The [macOS Apple silicon Beta 1 guide](BETA_01_MACOS.zh-CN.md) covers the local
+trial ZIP, native Markdown file associations, and upgrade and rollback.
 
 In the reader, right-click a picture or diagram to save it or copy it as PNG.
 Ordinary pictures save in their original format. Diagrams also offer SVG or

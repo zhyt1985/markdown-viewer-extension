@@ -18,6 +18,12 @@ const diskText = '\uFEFF# 磁盘原文\r\n\r\n源文件不能被草稿覆盖。\
 const namedDraft = '# 文件草稿\n\n只应出现在配置中。';
 const untitledDraft = '# 未命名草稿\n\n独立恢复。';
 
+function prereleaseOrder(version) {
+  const match = /^0\.1\.0-(alpha|beta)\.(\d+)$/.exec(version);
+  assert.ok(match, `Unexpected desktop prerelease version: ${version}`);
+  return [match[1] === 'alpha' ? 0 : 1, Number(match[2])];
+}
+
 const copy = (source, target) => fs.cp(source, target, {
   recursive: true, force: false, errorOnExist: true, verbatimSymlinks: true,
 });
@@ -177,8 +183,10 @@ async function rehearsal(t, firstExecutable, crossVersion) {
     const installed = await start(restoredProfile, current);
     if (crossVersion) {
       assert.equal(installed.appId, baseline.appId);
-      const alpha = version => Number(/^0\.1\.0-alpha\.(\d+)$/.exec(version)?.[1]);
-      assert.ok(alpha(installed.version) > alpha(baseline.version), `${baseline.version} → ${installed.version}`);
+      const [oldChannel, oldRevision] = prereleaseOrder(baseline.version);
+      const [newChannel, newRevision] = prereleaseOrder(installed.version);
+      assert.ok(newChannel > oldChannel || (newChannel === oldChannel && newRevision > oldRevision),
+        `${baseline.version} → ${installed.version}`);
     } else assert.equal(installed.version, baseline.version);
     await checkRestored();
 
