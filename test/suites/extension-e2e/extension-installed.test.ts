@@ -30,6 +30,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { after, before, describe, it } from 'node:test';
 
 import { type Page, type Frame } from 'playwright-core';
@@ -1100,7 +1101,7 @@ describe('installed Chrome extension — SUMMARY panel preview of nested chapter
     // against the chapter URL, so clicking one natively would reload the
     // whole page (janky). The viewer must intercept them and re-render in
     // place — the page URL stays on SUMMARY.md.
-    const summaryUrl = 'file://' + path.join(NESTED_BOOK_DIR, 'SUMMARY.md');
+    const summaryUrl = pathToFileURL(path.join(NESTED_BOOK_DIR, 'SUMMARY.md')).href;
 
     // Open the chapter that contains a cross-chapter link.
     await evalJs(summaryPage, `() => {
@@ -1189,7 +1190,7 @@ describe('installed Chrome extension — SUMMARY panel started from a chapter fi
   });
 
   it('keeps navigating in place on the SECOND panel click (no Invalid base URL)', async () => {
-    const startUrl = 'file://' + path.join(NESTED_BOOK_DIR, 'chapters/reference/06-identity.md');
+    const startUrl = pathToFileURL(path.join(NESTED_BOOK_DIR, 'chapters/reference/06-identity.md')).href;
     const errors: string[] = [];
     const onConsole = (msg: { text: string }) => {
       const t = msg.text();

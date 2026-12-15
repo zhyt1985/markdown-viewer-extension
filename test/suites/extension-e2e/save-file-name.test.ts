@@ -24,6 +24,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { pathToFileURL } from 'node:url';
 
 import { type Frame, type Page, type Worker } from 'playwright-core';
 
@@ -189,7 +190,9 @@ describe('installed Chrome extension — "Save File" naming', { skip: SKIP_EXT }
     // Local files are the other half of the story: a project file opened from
     // disk (file://) must save under its own name too.
     localDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mv-save-name-src-'));
-    fs.writeFileSync(path.join(localDir, 'local-app.ts'), 'export const local: number = 1;\n');
+    // Chrome can download a file:// .ts navigation as media before the viewer loads.
+    // The HTTP and workspace cases below exercise .ts; use a local text file here.
+    fs.writeFileSync(path.join(localDir, 'local-notes.txt'), 'Local file contents.\n');
     harness = await launchExtensionContext('save-file-name-', { acceptDownloads: true });
     page = await harness.context.newPage();
 
@@ -295,14 +298,15 @@ describe('installed Chrome extension — "Save File" naming', { skip: SKIP_EXT }
     });
   }
 
-  it('saves a local .ts file under its own name', async () => {
-    await page.goto(`file://${path.join(localDir, 'local-app.ts')}`, { waitUntil: 'load' });
+  it('saves a local text file under its own name', async () => {
+    const url = pathToFileURL(path.join(localDir, 'local-notes.txt'));
+    await page.goto(url.href, { waitUntil: 'load' });
     await waitFor(page, WAIT_STANDALONE_READY_JS);
 
     const download = await saveFromToolbar(page);
 
-    assert.strictEqual(download.filename, 'local-app.ts');
-    assert.strictEqual(download.body.trimEnd(), 'export const local: number = 1;');
+    assert.strictEqual(download.filename, 'local-notes.txt');
+    assert.strictEqual(download.body, 'Local file contents.\n');
   });
 
   it('saves a .ts file opened in the workspace under its own name', async () => {
