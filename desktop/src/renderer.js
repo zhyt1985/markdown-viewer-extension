@@ -181,6 +181,7 @@ function resourceFolderControls(busy) {
 }
 function controls() {
   const busy = opening || booting;
+  document.getElementById('document-copy-path').disabled = busy || !editState?.documentPath;
   document.getElementById('workspace-reveal').disabled = busy || !editState?.documentPath || !workspaceViews.size;
   if (workspaceMarker && (workspaceMarker.documentId !== activeId || !workspaceMarker.button.isConnected)) {
     workspaceMarker.button.removeAttribute('aria-current');
@@ -388,6 +389,11 @@ async function navigate(load,route=null) {
     await window.desktopViewer.saveReadingState();
     const selected = await load();
     if (!selected) { if(!matchedPreview())attemptedGeneration=-1;return; }
+    if (selected.linkStatus) {
+      if (!matchedPreview()) attemptedGeneration = -1;
+      bindUi(status, selected.linkStatus);
+      return;
+    }
     savedDuringNavigation=Boolean(selected.saved);
     if (selected.workspaces) for (const workspace of selected.workspaces) await showWorkspace(workspace);
     if (selected.persistenceWarning) document.getElementById('session-status').textContent = selected.persistenceWarning;
@@ -1557,7 +1563,7 @@ document.getElementById('cancel-export').addEventListener('click', async () => {
   finally { controls(); }
 });
 document.getElementById('markdown-page').addEventListener('click', event => {
-  const anchor = event.target.closest?.('a');
+  const anchor = event.target.closest?.('a[href]');
   if (!anchor) return;
   event.preventDefault();
   const href = anchor.getAttribute('href') || '';

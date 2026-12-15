@@ -66,6 +66,9 @@ supported file in the lazy directory tree. You can also drop local files and
 folders anywhere in the main window, including the source editor. Files open
 as tabs, and folders become workspaces.
 Reopening a file reuses its tab and keeps unsaved edits.
+Right-click a file tab and choose **复制完整路径** to copy its full path. For the
+active file, the same command is available under **更多文档操作** in the toolbar.
+An untitled draft gains a path when it is saved.
 Windows **Open with** can pass a local file to the EXE. A second launch using the
 same profile forwards its files to the existing window and exits. Requests arriving
 during editing, loading or a native dialog wait for the editor to flush; canceling
@@ -83,8 +86,11 @@ at the current resource-scope root. **刷新目录** reads the latest disk conte
 the open SUMMARY draft without saving it. Missing/invalid directories show an
 explicit empty state. The directory is limited to 256 KiB, 500 entries and 24
 structural levels; links still pass host scope checks.
-History is limited to 100 in-memory
-visits and drops closed tabs. URLs, absolute paths and out-of-scope targets are rejected.
+History is limited to 100 in-memory visits and drops closed tabs. In the document
+body, click an HTTP or HTTPS link to open the default browser. Local folders,
+HTML, spreadsheets, and supported attachments open with the system's associated
+app. Relative file links start at the current document folder. A confirmation
+shows the target path before opening an attachment outside the authorized folder.
 
 File/open commands are in the **文件** menu. The activity rail switches files,
 workspace search and recent records. Language and cache controls are in **设置**.
@@ -96,9 +102,9 @@ to flip through the actual PDF before saving; the same PDF is saved if its optio
 and source revision are unchanged. Slidev keeps its own slide dimensions.
 **导出任务 → 取消导出** stops
 the active export. Another file can be opened while exporting; output remains
-bound to the source document and settings captured when export started. The build is
-deliberately offline: remote images, remote fonts and external navigation are
-blocked. A directly selected file can read images in its directory; workspace
+bound to the source document and settings captured when export started. The
+preview blocks remote images and fonts. A directly selected file can read images
+in its directory; workspace
 documents may use parent-relative images within the selected workspace root. The
 The file size limit is 10 MiB. Ordinary text opens as UTF-8 or uses the encoding
 from a UTF-16 BOM.

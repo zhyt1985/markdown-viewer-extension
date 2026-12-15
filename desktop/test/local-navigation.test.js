@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {test} from 'node:test';
-import {parseLink,resolveLink,findSummary} from '../src/local-navigation.cjs';
+import {parseLink,resolveLink,resolveDocumentLink,findSummary} from '../src/local-navigation.cjs';
 test('local Markdown links decode once and remain inside their canonical grant',async()=>{
   const folder=await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'documd-links-')));
   try{
@@ -18,6 +19,32 @@ test('local Markdown links decode once and remain inside their canonical grant',
     await fs.symlink(folder,path.join(root,'link'),process.platform==='win32'?'junction':'dir');
     await assert.rejects(resolveLink(document,'link/outside.md'),/outside/);
   }finally{await fs.rm(folder,{recursive:true,force:true});}
+});
+
+test('document links resolve browser URLs, folders and attachments for the default app', async t => {
+  const folder = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'documd-default-links-')));
+  t.after(() => fs.rm(folder, { recursive: true, force: true }));
+  const root = path.join(folder, 'workspace');
+  const attachment = path.join(root, '样表 #%.xlsx');
+  const source = path.join(folder, 'Example.java');
+  await fs.mkdir(root);
+  await Promise.all([fs.writeFile(attachment, ''), fs.writeFile(source, ''), fs.writeFile(path.join(root, 'blocked.cmd'), '')]);
+  const document = { directory: root, resourceRoot: root };
+  assert.deepEqual(await resolveDocumentLink(document, 'https://example.test/a?x=1#section'), { url: 'https://example.test/a?x=1#section' });
+  assert.deepEqual(await resolveDocumentLink(document, './'), { externalPath: root, confirm: false });
+  for (const href of [encodeURIComponent(path.basename(attachment)), pathToFileURL(attachment).href]) {
+    assert.deepEqual(await resolveDocumentLink(document, href), { externalPath: attachment, confirm: false });
+  }
+  const absolute = pathToFileURL(source).pathname;
+  const sourceLinks = [absolute + ':360', '../Example.java#L360'];
+  if (process.platform === 'win32') sourceLinks.push(absolute.slice(1) + ':360');
+  for (const href of sourceLinks) {
+    assert.deepEqual(await resolveDocumentLink(document, href), { externalPath: source, confirm: true });
+  }
+  for (const href of ['blocked.cmd', 'file://server/share/table.xlsx', '%2f%2fserver/share/table.xlsx', 'ms-excel:foo', '%00.xlsx']) {
+    await assert.rejects(resolveDocumentLink(document, href));
+  }
+  await assert.rejects(resolveDocumentLink(document, 'missing.xlsx'), { code: 'ENOENT' });
 });
 
 test('SUMMARY discovery prefers the closest folder and stays within the document grant', async () => {

@@ -4,11 +4,11 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
 import {test} from 'node:test';
-import { launchDesktop,openFile} from './ui-helpers.js';
+import { documentMenu,launchDesktop,openFile} from './ui-helpers.js';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..'),require=createRequire(new URL('../package.json',import.meta.url));
 test('tab context menus close the clicked document or the confirmed group without losing canceled drafts',{timeout:150000},async t=>{
   const artifacts=path.join(root,'test-results/desktop',process.env.MV_DESKTOP_EXECUTABLE?'packaged':'development','tab-context-menu');await fs.mkdir(artifacts,{recursive:true});
-  const folder=await fs.mkdtemp(path.join(artifacts,'run-')),profile=path.join(folder,'profile');
+  const folder=await fs.mkdtemp(path.join(artifacts,'路径 #%-')),profile=path.join(folder,'profile');
   const files=['A','B','C'].map(name=>path.join(folder,name+'.md')),contents=['A','B','C'].map(name=>`# ${name}\n\n`+Array.from({length:70},(_,i)=>`正文 ${name} ${i}。\n\n`).join(''));
   await Promise.all(files.map((file,i)=>fs.writeFile(file,contents[i])));
   const packaged=process.env.MV_DESKTOP_EXECUTABLE;
@@ -22,10 +22,25 @@ test('tab context menus close the clicked document or the confirmed group withou
   const edit=async text=>{await page.locator('[data-shell-mode="split"]').click();await page.locator('#markdown-editor').focus();await page.keyboard.press('Control+End');await page.keyboard.insertText(text);};
   try{
     await ready();await respond(0);await open(files);await activate('A');
+    await t.test('both copy commands use the full native path for their target without switching tabs', async () => {
+      await app.evaluate(({ clipboard }) => {
+        globalThis.__copiedDocumentPaths = [];
+        clipboard.writeText = value => { globalThis.__copiedDocumentPaths.push(value); };
+      });
+      await menu('B');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => document.getElementById('status').textContent === '已复制完整路径');
+      assert.equal(await page.locator('.tab-open[aria-selected="true"]').innerText(), 'A.md');
+      await activate('A');
+      await documentMenu(page, '#document-copy-path');
+      await page.waitForFunction(() => document.getElementById('status').textContent === '已复制完整路径');
+      assert.deepEqual(await app.evaluate(() => globalThis.__copiedDocumentPaths),
+        [await fs.realpath(files[1]), await fs.realpath(files[0])]);
+    });
     await t.test('right click targets an inactive tab and close-current leaves the active document and position intact',async()=>{
       await page.locator('#reader').evaluate(node=>node.scrollTop=1000);const top=await page.locator('#reader').evaluate(node=>node.scrollTop);
       await menu('B');assert.equal(await page.locator('.tab-open[aria-selected="true"]').innerText(),'A.md');
-      assert.deepEqual(await page.locator('[data-shell-menu="tabs"] button').allTextContents(),['关闭当前文件','关闭其他文件','关闭全部文件']);
+      assert.deepEqual(await page.locator('[data-shell-menu="tabs"] button').allTextContents(),['复制完整路径','关闭当前文件','关闭其他文件','关闭全部文件']);
       await page.screenshot({path:path.join(artifacts,'context-menu.png'),scale:'css'});
       await command('current');assert.equal(await page.locator('.document-tab').count(),2);assert.equal(await page.locator('.tab-open').filter({hasText:/^B\.md/}).count(),0);
       assert.equal(await page.locator('#markdown-content h1').innerText(),'A');assert.ok(Math.abs(await page.locator('#reader').evaluate(node=>node.scrollTop)-top)<3);
@@ -50,6 +65,13 @@ test('tab context menus close the clicked document or the confirmed group withou
     });
     await t.test('close-all includes untitled text, cancels atomically, then removes drafts and restores an empty session',async()=>{
       await page.keyboard.press('Control+n');await ready();await edit('# 未命名编辑稿');
+      await page.locator('.tab-open[aria-selected="true"]').click({button:'right'});
+      await page.locator('[data-shell-menu="tabs"]').waitFor({state:'visible'});
+      assert.equal(await page.locator('#tab-copy-path').isDisabled(),true);
+      await page.keyboard.press('Escape');
+      await page.click('[data-shell-action="document-menu"]');
+      assert.equal(await page.locator('#document-copy-path').isDisabled(),true);
+      await page.keyboard.press('Escape');
       await respond(0);await menu('A');await command('all');assert.equal(await page.locator('.document-tab').count(),2);
       assert.match(await page.evaluate('window.desktopCodeEditor.getText()'),/未命名编辑稿/);
       await respond(1);await menu('A');await command('all');assert.equal(await page.locator('.document-tab').count(),0);assert.equal(await page.locator('#welcome').isVisible(),true);

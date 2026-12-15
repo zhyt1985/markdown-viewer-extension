@@ -56,6 +56,7 @@ contextBridge.exposeInMainWorld('desktop', {
     return () => ipcRenderer.removeListener('desktop:search-progress', listener);
   },
   activate: id => ipcRenderer.invoke('desktop:activate', id),
+  copyDocumentPath: id => ipcRenderer.invoke('desktop:copy-document-path', id),
   openLocalLink: payload => ipcRenderer.invoke('desktop:local-link',payload),
   summaryIndex: payload => ipcRenderer.invoke('desktop:summary-index',payload),
   closeTab: id => ipcRenderer.invoke('desktop:close-tab', id),

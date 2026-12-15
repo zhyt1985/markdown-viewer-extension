@@ -46,6 +46,10 @@
   function showActionError(error) {
     bindUi(document.getElementById('status'), "操作失败：{0}", error.message);
   }
+  async function copyDocumentPath(documentId) {
+    await window.desktop.copyDocumentPath(documentId);
+    bindUi(document.getElementById('status'), '已复制完整路径');
+  }
   function showFullscreen(active) {
     const button = document.getElementById('fullscreen-toggle');
     bindUi(button.querySelector('[data-ui-text]'), active ? '退出全屏' : '进入全屏');
@@ -85,8 +89,9 @@
   }
   function tabMenu(tab,position) {
     const state=api().state();if(state.busy||document.querySelector('dialog[open]'))return;
-    const id=tab.dataset.documentId;if(!state.tabs.some(item=>item.documentId===id))return;
-    contextTabId=id;closeMenu();
+    const selected=state.tabs.find(item=>item.documentId===tab.dataset.documentId);if(!selected)return;
+    contextTabId=selected.documentId;closeMenu();
+    document.getElementById('tab-copy-path').disabled=!selected.documentPath;
     document.getElementById('tab-close-others').disabled=state.tabs.length<=1;
     menu('tabs',tab.querySelector('.tab-open'),position);
   }
@@ -287,6 +292,8 @@
     if (!matches.length) { const empty = document.createElement('p'); bindUi(empty, "没有匹配的已打开文件或最近记录。"); list.append(empty); }
   }
   const actions = {
+    'tab-copy-path': () => copyDocumentPath(contextTabId),
+    'document-copy-path': () => copyDocumentPath(api().state().document?.documentId),
     'tab-close-current':()=>api().closeTabs('current',contextTabId),
     'tab-close-others':()=>api().closeTabs('others',contextTabId),
     'tab-close-all':()=>api().closeTabs('all',contextTabId),
@@ -363,7 +370,7 @@
     }
     // The document controller may disable the clicked item before this event bubbles.
     // Consume the menu selection even in that state, so the next open doesn't toggle it closed.
-    if (button && popover.contains(button)) closeMenu(Boolean(button.closest('[data-shell-menu="reading"], #document-statistics-panel')));
+    if (button && popover.contains(button)) closeMenu(Boolean(button.closest('[data-shell-menu="reading"], #document-statistics-panel, #tab-copy-path, #document-copy-path')));
     if (!button || button.disabled) { if (!popover.contains(event.target)) closeMenu(); return; }
     if (button.hasAttribute('data-shell-close')) { button.closest('dialog').close(); return; }
     if (button.dataset.exportFormat) { format = button.dataset.exportFormat; syncExportChoices(api().state().document); return; }
@@ -443,8 +450,14 @@
         || !readerContext.element.isConnected)) closeMenu();
     if(!popover.hidden&&!popover.querySelector('[data-shell-menu="tabs"]').hidden){
       const state=api().state();
-      if(state.busy||!state.tabs.some(item=>item.documentId===contextTabId))closeMenu();
-      else {menuButton=document.querySelector(`.document-tab[data-document-id="${contextTabId}"] .tab-open`);menuButton?.setAttribute('aria-expanded','true');document.getElementById('tab-close-others').disabled=state.tabs.length<=1;}
+      const selected=state.tabs.find(item=>item.documentId===contextTabId);
+      if(state.busy||!selected)closeMenu();
+      else {
+        menuButton=document.querySelector(`.document-tab[data-document-id="${contextTabId}"] .tab-open`);
+        menuButton?.setAttribute('aria-expanded','true');
+        document.getElementById('tab-copy-path').disabled=!selected.documentPath;
+        document.getElementById('tab-close-others').disabled=state.tabs.length<=1;
+      }
     }
     sync();
   });

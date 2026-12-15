@@ -49,8 +49,13 @@ test('desktop treats API YAML and wiki syntax as local content and rejects exclu
     assert.match(await content.innerText(), /\[\[private-note\]\] and !\[\[private-note\]\]/);
     assert.doesNotMatch(await content.innerText(), /Never expanded into the current preview/);
     assert.deepEqual(await content.locator('a').allTextContents(), ['External']);
+    await app.evaluate(({ shell }) => {
+      globalThis.deliveryExternalUrl = null;
+      shell.openExternal = async url => { globalThis.deliveryExternalUrl = url; };
+    });
     await content.getByRole('link', { name: 'External' }).click();
-    await page.waitForFunction(() => document.getElementById('status').textContent.includes('相对 Markdown'));
+    await page.waitForFunction(() => !window.desktopApp.state().busy);
+    assert.equal(await app.evaluate(() => globalThis.deliveryExternalUrl), 'https://example.invalid/delivery-audit');
     assert.equal(await page.locator('.document-tab').count(), 2);
 
     await page.click('#export-open');

@@ -75,7 +75,7 @@ await build({ entryPoints: [path.join(root, 'src/ui/styles.css')], outfile: path
 await fs.cp(path.join(root, 'src/themes'), path.join(output, 'assets/themes'), { recursive: true });
 await fs.cp(path.join(root, 'src/_locales'), path.join(output, 'assets/_locales'), { recursive: true });
 await fs.cp(path.join(root, 'node_modules/@markdown-viewer/drawio2svg/resources/stencils'), path.join(output, 'assets/stencils'), { recursive: true });
-for (const name of ['main.cjs', 'preload.cjs', 'export-preload.cjs', 'window-worker.cjs', 'resource-policy.cjs', 'state-store.cjs', 'disk-cache.cjs', 'app-services.cjs', 'workspaces.cjs', 'navigation-history.cjs', 'workspace-search.cjs', 'document-files.cjs', 'document-monitor.cjs', 'profile-migration.cjs', 'renderer.js', 'shell.js', 'index.html', 'render-host.html', 'export.html', 'desktop.css', 'pdf-options.cjs']) {
+for (const name of ['main.cjs', 'preload.cjs', 'export-preload.cjs', 'link-confirmation-preload.cjs', 'link-confirmation.html', 'window-worker.cjs', 'resource-policy.cjs', 'state-store.cjs', 'disk-cache.cjs', 'app-services.cjs', 'workspaces.cjs', 'navigation-history.cjs', 'workspace-search.cjs', 'document-files.cjs', 'document-monitor.cjs', 'profile-migration.cjs', 'renderer.js', 'shell.js', 'index.html', 'render-host.html', 'export.html', 'desktop.css', 'pdf-options.cjs']) {
   await fs.copyFile(path.join(here, 'src', name), path.join(output, name));
 }
 const pdfJs = path.dirname(desktopRequire.resolve('pdfjs-dist/package.json'));

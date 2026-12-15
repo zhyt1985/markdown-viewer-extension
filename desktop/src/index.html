@@ -83,7 +83,13 @@
       <div><dt data-ui-text>源码行数</dt><dd id="document-statistics-lines"></dd><dd class="statistics-rule" data-ui-text>与编辑器行号一致，包含空行</dd></div>
     </dl>
   </section>
-  <section data-shell-menu="tabs" role="menu" aria-label="标签页操作" hidden data-ui-aria-label><button id="tab-close-current" role="menuitem" data-shell-action="tab-close-current" data-ui-text>关闭当前文件</button><button id="tab-close-others" role="menuitem" data-shell-action="tab-close-others" data-ui-text>关闭其他文件</button><button id="tab-close-all" role="menuitem" data-shell-action="tab-close-all" data-ui-text>关闭全部文件</button></section>
+  <section data-shell-menu="tabs" role="menu" aria-label="标签页操作" hidden data-ui-aria-label>
+    <button id="tab-copy-path" role="menuitem" data-shell-action="tab-copy-path" disabled data-ui-text>复制完整路径</button>
+    <hr role="separator">
+    <button id="tab-close-current" role="menuitem" data-shell-action="tab-close-current" data-ui-text>关闭当前文件</button>
+    <button id="tab-close-others" role="menuitem" data-shell-action="tab-close-others" data-ui-text>关闭其他文件</button>
+    <button id="tab-close-all" role="menuitem" data-shell-action="tab-close-all" data-ui-text>关闭全部文件</button>
+  </section>
   <section data-shell-menu="image" role="menu" aria-label="图片和图表操作" hidden data-ui-aria-label>
     <button role="menuitem" data-image-action="original" data-ui-text>图片另存为…</button>
     <button role="menuitem" data-image-action="png" data-ui-text>保存为 PNG…</button>
@@ -95,7 +101,7 @@
     <button role="menuitem" data-table-action="copy" data-ui-text>复制表格</button>
     <button role="menuitem" data-table-action="save" data-ui-text>表格另存为 XLSX…</button>
   </section>
-  <section data-shell-menu="document" hidden><button id="document-theme-menu" data-shell-action="document-theme" aria-haspopup="dialog" disabled data-ui-text>文档主题</button><button id="mermaid-appearance-menu" data-shell-action="mermaid-appearance" aria-haspopup="dialog" disabled data-ui-text>Mermaid 图表外观</button><button id="open-summary" disabled data-ui-text>打开 SUMMARY 目录</button><button id="reload-file" disabled data-ui-text>重新载入磁盘</button><button id="diagram-source" hidden disabled aria-pressed="false" data-ui-text>图表源码</button><button id="resource-folders-open" data-shell-action="resource-folders" disabled data-ui-text>本机资源目录…</button><button id="asset-open" data-shell-action="document-assets" disabled data-ui-text>文档资产…</button><button id="workspace-reveal" data-shell-action="workspace-reveal" disabled data-ui-text>在工作区定位当前文件</button><button id="locate-source" disabled data-ui-text>定位当前段落源码</button><button data-shell-action="preview" data-ui-text>更新预览</button><button data-shell-action="settings" data-ui-text>文档与应用设置</button></section>
+  <section data-shell-menu="document" hidden><button id="document-theme-menu" data-shell-action="document-theme" aria-haspopup="dialog" disabled data-ui-text>文档主题</button><button id="mermaid-appearance-menu" data-shell-action="mermaid-appearance" aria-haspopup="dialog" disabled data-ui-text>Mermaid 图表外观</button><button id="open-summary" disabled data-ui-text>打开 SUMMARY 目录</button><button id="reload-file" disabled data-ui-text>重新载入磁盘</button><button id="diagram-source" hidden disabled aria-pressed="false" data-ui-text>图表源码</button><button id="resource-folders-open" data-shell-action="resource-folders" disabled data-ui-text>本机资源目录…</button><button id="asset-open" data-shell-action="document-assets" disabled data-ui-text>文档资产…</button><button id="document-copy-path" data-shell-action="document-copy-path" disabled data-ui-text>复制完整路径</button><button id="workspace-reveal" data-shell-action="workspace-reveal" disabled data-ui-text>在工作区定位当前文件</button><button id="locate-source" disabled data-ui-text>定位当前段落源码</button><button data-shell-action="preview" data-ui-text>更新预览</button><button data-shell-action="settings" data-ui-text>文档与应用设置</button></section>
 </div>
 <dialog id="resource-folders-dialog" class="shell-dialog shell-ui" aria-labelledby="resource-folders-title">
   <header><h2 id="resource-folders-title" data-ui-text>本机资源目录</h2><button class="shell-icon" data-shell-close aria-label="关闭" data-ui-aria-label><span data-shell-icon="close"></span></button></header>

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, nativeTheme, protocol, session } = require('electron');
+const { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, nativeTheme, protocol, session, shell } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID, createHash } = require('node:crypto');
@@ -22,7 +22,7 @@ const { createAnnotationStore, readAnnotationText, writeAnnotationText } = requi
 const { ANNOTATION_DEFAULTS, validAnnotationPreferences, formatExportText, serializeAnnotations } = require('./annotation-data.cjs');
 const { desktopText, desktopFilename, resolveDesktopLocale } = require('./desktop-locale.cjs');
 const { launchPaths, localPath, createOpenInbox } = require('./open-inbox.cjs');
-const { resolveLink, findSummary } = require('./local-navigation.cjs');
+const { resolveLink, resolveDocumentLink, findSummary } = require('./local-navigation.cjs');
 const { pdfOptions } = require('./pdf-options.cjs');
 const manifest = require('./app-manifest.json');
 const readingFontDefaults = require('./reading-font-defaults.json');
@@ -47,6 +47,7 @@ if (!explicitProfile) {
 }
 
 const APP_URL = 'documd://viewer/index.html';
+const LINK_CONFIRMATION_URL = 'documd://link-confirmation/link-confirmation.html';
 const SLIDEV_SHELL = 'documd://slides/assets/slidev/slidev-shell/index.html';
 const SLIDEV_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors documd://viewer documd://export";
 const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
@@ -154,6 +155,16 @@ async function serve(request) {
         'Access-Control-Allow-Origin': '*',
       } });
     }
+    if (url.hostname === 'link-confirmation') {
+      if (request.method !== 'GET' || !['/link-confirmation.html', '/desktop.css'].includes(url.pathname)) {
+        return new Response('', { status: 403 });
+      }
+      return new Response(await fs.readFile(path.join(__dirname, url.pathname.slice(1))), { headers: {
+        'Content-Type': types[path.extname(url.pathname)],
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; style-src 'self'; frame-ancestors 'none'",
+      } });
+    }
     if (!['viewer', 'render', 'export'].includes(url.hostname) || request.method !== 'GET') return new Response('', { status: 403 });
     if (url.pathname.startsWith('/image/')) {
       if (url.hostname !== 'viewer' || !currentImageBytes || url.pathname !== `/image/${current?.token}`) {
@@ -229,6 +240,60 @@ function createHiddenWindow(url, preload, offscreen = false) {
   worker.webContents.on('will-attach-webview', event => event.preventDefault());
   worker.ready = worker.loadURL(url);
   return worker;
+}
+
+async function confirmExternalLink(target, appearance) {
+  const dark = appearance === 'dark' || (appearance === 'system' && nativeTheme.shouldUseDarkColors);
+  const title = ui('打开本机链接');
+  const modal = new BrowserWindow({
+    parent: window, modal: true, frame: false, resizable: false, skipTaskbar: true,
+    width: 500, height: 300, show: false, title, backgroundColor: dark ? '#222630' : '#ffffff',
+    webPreferences: {
+      preload: path.join(__dirname, 'link-confirmation-preload.cjs'),
+      nodeIntegration: false, contextIsolation: true, sandbox: true,
+    },
+  });
+  modal.removeMenu();
+  const contents = modal.webContents;
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  contents.on('will-navigate', event => event.preventDefault());
+  contents.on('will-attach-webview', event => event.preventDefault());
+  const dispose = () => { if (!modal.isDestroyed()) modal.destroy(); };
+  contents.once('render-process-gone', dispose);
+  contents.once('preload-error', dispose);
+  let showTimer;
+  let shown = false;
+  let approved = false;
+  const closed = new Promise(resolve => modal.once('closed', () => resolve(approved)));
+  // Only the isolated prompt window receives this channel and can acknowledge it.
+  contents.ipc.on('desktop:link-confirmation-action', (event, action) => {
+    if (event.senderFrame !== contents.mainFrame || event.senderFrame?.url !== LINK_CONFIRMATION_URL) return;
+    if (action === 'ready') {
+      clearTimeout(showTimer);
+      shown = true;
+      modal.show();
+    }
+    else if (action === 'cancel' || (action === 'open' && modal.isVisible())) {
+      approved = action === 'open';
+      modal.close();
+    }
+  });
+  try {
+    await modal.loadURL(LINK_CONFIRMATION_URL);
+    showTimer = setTimeout(dispose, 10000);
+    contents.send('desktop:link-confirmation-details', {
+      title, target, filename: path.basename(target) || target,
+      appearance: dark ? 'dark' : 'light', language: desktopLocale.replaceAll('_', '-'),
+      message: ui('此目标位于当前文档的授权目录之外。'),
+      pathLabel: ui('完整路径'), cancel: ui('取消'), open: ui('使用默认应用打开'),
+    });
+    const result = await closed;
+    if (!shown) throw Error('无法显示链接确认窗口');
+    return result;
+  } finally {
+    clearTimeout(showTimer);
+    dispose();
+  }
 }
 
 async function captureDocumentPng(worker, bounds) {
@@ -977,6 +1042,12 @@ if(ownsInstance)app.whenReady().then(async () => {
     if (!documents.has(id)) throw Error('Document is not open');
     return activateDocument(documents.get(id));
   }));
+  ipcMain.handle('desktop:copy-document-path', (event, id) => {
+    assertSender(event);
+    const source = documents.get(id)?.source;
+    if (!source) throw Error(ui('请先打开已保存的本机文档。'));
+    clipboard.writeText(source);
+  });
   ipcMain.handle('desktop:local-link',(event,payload)=>exclusive(event,async()=>{
     if(!current||payload?.documentId!==current.documentId||payload.documentVersion!==current.documentVersion)throw Error('Stale link request');
     if(isReadOnly(current))throw Error(ui("此文件以只读方式打开"));
@@ -990,7 +1061,30 @@ if(ownsInstance)app.whenReady().then(async () => {
         if(payload.summaryScope!==summaryScope(current,summary))throw Error(ui("章节目录范围已变化，请刷新目录"));
         resolved=await resolveLink({...current,directory:summary.directory},typeof payload.href==='string'&&payload.href.startsWith('#')?`SUMMARY.md${payload.href}`:payload.href);
       }
-    } else resolved=await resolveLink(current,payload.href);
+    } else {
+      try {
+        resolved = await resolveDocumentLink(current, payload.href);
+        if (resolved.url) {
+          await shell.openExternal(resolved.url);
+          return { linkStatus: ui('已交给系统默认应用打开') };
+        }
+        if (resolved.externalPath) {
+          if (resolved.confirm) {
+            const { desktopShellPreferences } = await stateStore.get(['desktopShellPreferences']);
+            if (!await confirmExternalLink(resolved.externalPath, desktopShellPreferences?.appearance)) return null;
+            const verified = await resolveDocumentLink(current, payload.href);
+            if (verified.externalPath !== resolved.externalPath) throw Error('链接目标已变化，请重新点击');
+          }
+          const error = await shell.openPath(resolved.externalPath);
+          if (error) throw Error(error);
+          return { linkStatus: ui('已交给系统默认应用打开') };
+        }
+      } catch (error) {
+        const reason = error.code === 'ENOENT' || error.code === 'ENOTDIR'
+          ? ui('找不到目标文件或文件夹') : ui(error.message);
+        return { linkStatus: ui('无法打开链接：{0}', reason) };
+      }
+    }
     if(resolved.sameDocument)return {...descriptor(current),tabs:tabs(),jumpAnchor:resolved.anchor};
     const document=await prepareDocument(resolved.source,{resourceRoot:current.resourceRoot,workspaceId:current.workspaceId});
     if(documents.size>=32&&!documents.has(document.documentId))throw Error('At most 32 documents can be open');
