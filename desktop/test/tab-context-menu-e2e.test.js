@@ -86,5 +86,69 @@ test('tab context menus close the clicked document or the confirmed group withou
         const results=[];for(const payload of [{mode:'all',documentId:'missing'},{mode:'invalid',documentId:id}])results.push(await window.desktop.closeTabs(payload).then(()=>false,()=>true));return results;
       },before.tabs[0].documentId);assert.deepEqual(denied,[true,true]);assert.equal(await page.locator('.document-tab').count(),3);
     });
+    await t.test('a missing fallback file does not prevent closing the remaining tabs', async () => {
+      await activate('A');
+      const missing = files[2] + '.moved';
+      await fs.rename(files[2], missing);
+      try {
+        await page.locator('.document-tab.selected .tab-close').click();
+        await ready();
+        assert.equal(await page.locator('.document-tab').count(), 2);
+        assert.match(await page.locator('#status').innerText(), /ENOENT/);
+        await menu('C');
+        await command('current');
+        assert.equal(await page.locator('.document-tab').count(), 1, await page.locator('#status').innerText());
+        assert.equal(await page.locator('.tab-open').innerText(), 'B.md');
+        assert.equal(await page.locator('#markdown-content h1').innerText(), 'B');
+      } finally {
+        await fs.rename(missing, files[2]);
+      }
+    });
+    await t.test('opening and switching tabs scrolls the whole selected tab into view', async () => {
+      const extra = Array.from({ length: 10 }, (_, i) => path.join(folder, `长文件名用于验证标签滚动-${i + 1}.md`));
+      await Promise.all(extra.map(file => fs.writeFile(file, '# 标签滚动\n')));
+      await open(extra.slice(0, -1));
+      await open(extra.slice(-1));
+      const bounds = () => page.locator('#tabs').evaluate(tabs => {
+        const bar = tabs.getBoundingClientRect();
+        const tab = tabs.querySelector('.selected').getBoundingClientRect();
+        const close = tabs.querySelector('.selected .tab-close').getBoundingClientRect();
+        return { scrollLeft: tabs.scrollLeft, overflow: tabs.scrollWidth > tabs.clientWidth,
+          visible: tab.left >= bar.left - 1 && tab.right <= bar.left + tabs.clientWidth + 1 && close.right <= tab.right,
+          scrollbarHeight: getComputedStyle(tabs, '::-webkit-scrollbar').height };
+      });
+      const end = await bounds();
+      assert.ok(end.overflow && end.scrollLeft > 0 && end.visible, JSON.stringify(end));
+      assert.equal(end.scrollbarHeight, '6px');
+      await page.screenshot({ path: path.join(artifacts, 'tabs-overflow.png'), scale: 'css' });
+      await open([files[1]]);
+      const start = await bounds();
+      assert.ok(start.scrollLeft === 0 && start.visible, JSON.stringify(start));
+    });
+    await t.test('Ctrl+W closes the selected tab and preserves the dirty draft when canceled', async () => {
+      await activate('B');
+      await edit('\n快捷键关闭前的草稿');
+      const selected = page.locator('.tab-open[aria-selected="true"]');
+      await respond(0);
+      await page.keyboard.press('Control+Shift+w');
+      assert.equal((await app.evaluate(() => globalThis.__tabConfirmations)).length, 0);
+      await page.keyboard.press('Control+w');
+      await ready();
+      assert.match(await selected.innerText(), /^B\.md/);
+      assert.match(await page.evaluate('window.desktopCodeEditor.getText()'), /快捷键关闭前的草稿/);
+      assert.equal((await app.evaluate(() => globalThis.__tabConfirmations)).length, 1);
+
+      await respond(1);
+      await page.keyboard.press('Control+w');
+      await ready();
+      assert.equal(await page.locator('.tab-open').filter({ hasText: /^B\.md/ }).count(), 0);
+      assert.equal(await page.locator('.document-tab').count(), 10);
+      await menu('长文件名用于验证标签滚动-10');
+      await command('others');
+      await page.keyboard.press('Control+w');
+      await ready();
+      assert.equal(await page.locator('.document-tab').count(), 0);
+      assert.equal(await page.locator('#welcome').isVisible(), true);
+    });
   }finally{await app.evaluate(({dialog})=>{dialog.showMessageBox=async()=>({response:2});});await app.close();}
 });

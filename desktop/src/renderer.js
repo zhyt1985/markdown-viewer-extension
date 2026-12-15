@@ -328,6 +328,11 @@ for (const [id, saveAs, encoding] of [['save', false], ['save-as', true], ['save
 document.getElementById('reload-file').addEventListener('click', () => { void navigate(() => window.desktop.reload(editState.documentId)); });
 document.addEventListener('keydown', event => {
   if (!(event.ctrlKey || event.metaKey) || event.altKey || document.querySelector('dialog[open]')) return;
+  if (event.key.toLowerCase() === 'w' && !event.shiftKey) {
+    event.preventDefault();
+    if (activeId && !event.repeat && !event.isComposing) void closeTabs('current', activeId);
+    return;
+  }
   if(event.key.toLowerCase()==='n'){event.preventDefault();document.getElementById('new-document').click();}
   if (event.key.toLowerCase() === 's') { event.preventDefault(); document.getElementById(event.shiftKey ? 'save-as' : 'save').click(); }
   if (event.key.toLowerCase() === 'r') { event.preventDefault(); document.getElementById('reload-file').click(); }
@@ -399,6 +404,7 @@ async function navigate(load,route=null) {
     if (selected.persistenceWarning) document.getElementById('session-status').textContent = selected.persistenceWarning;
     if(selected.previousDocumentId){editor.renameDocument(selected.previousDocumentId,selected.documentId);for(const item of visits)if(item.id===selected.previousDocumentId)item.id=selected.documentId;}
     updateTabs(selected.tabs, selected.documentId);
+    document.querySelector('#tabs .document-tab.selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' });
     if(route){visitIndex=route.index;}
     else if(visits[visitIndex]?.id!==selected.documentId||selected.jumpAnchor!==undefined){
       visits=visits.slice(0,visitIndex+1);visits.push({id:selected.documentId,top:0});
@@ -609,7 +615,7 @@ function updateTabs(items, selectedId) {
     const open = document.createElement('button'); open.className = 'tab-open'; open.textContent = `${uiFilename(item)}${item.dirty ? ' *' : ''}${item.external ? ' ↻' : ''}`;
     open.title = item.documentPath; open.setAttribute('role', 'tab'); open.setAttribute('aria-selected', String(item.documentId === selectedId));
     open.setAttribute('aria-keyshortcuts','Shift+F10');
-    open.tabIndex = item.documentId === selectedId ? 0 : -1;
+    open.tabIndex = item.documentId === selectedId || (!selectedId && item === items[0]) ? 0 : -1;
     open.addEventListener('click', () => { void activateTab(item.documentId); });
     const close = document.createElement('button'); close.className = 'tab-close'; close.textContent = '×';
     bindUiAttribute(close, 'aria-label', "关闭 {0}", uiFilename(item));
@@ -619,22 +625,28 @@ function updateTabs(items, selectedId) {
   controls();
 }
 async function closeTabs(mode,documentId) {
+  if (opening || booting) return;
   let canceled=false;
   await navigate(async()=>{
     const result=await window.desktop.closeTabs({mode,documentId});canceled=Boolean(result.canceled);
     return afterClose(result);
   });
-  const target=canceled?document.querySelector(`.document-tab[data-document-id="${documentId}"] .tab-open`):document.querySelector('.tab-open[aria-selected="true"]');
+  const target=canceled?document.querySelector(`.document-tab[data-document-id="${documentId}"] .tab-open`):document.querySelector('.tab-open[tabindex="0"]');
   (target||document.querySelector('#welcome [data-shell-action="new-document"]'))?.focus({preventScroll:true});
 }
 async function afterClose(result) {
   if (result.canceled) return null;
+  if (!result.activeId) {
+    // The old document is already closed, even if opening the next one fails.
+    request = null;
+    editState = null;
+    editor.clear();
+    window.desktopViewer.clear();
+    bindUi(document.getElementById('filename'), "请选择本地文件");
+  }
   updateTabs(result.tabs, result.activeId);
   if (result.activeId) return null;
-  request = null;
   if (result.tabs.length) return window.desktop.activate(result.tabs[result.tabs.length - 1].documentId);
-  editState = null; editor.clear(); fileStatus();
-  window.desktopViewer.clear(); bindUi(document.getElementById('filename'), "请选择本地文件");
   bindUi(status, "文档已关闭");
   return null;
 }
