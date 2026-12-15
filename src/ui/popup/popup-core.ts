@@ -90,7 +90,25 @@ class PopupManager {
     }
 
     // Tab switching
-    document.querySelectorAll('.tab').forEach((tab) => {
+    const tabs = Array.from(document.querySelectorAll<HTMLElement>('.tab'));
+    document.querySelector('.tabs')?.setAttribute('role', 'tablist');
+    tabs.forEach((tab, index) => {
+      const panel = document.getElementById(tab.dataset.tab!);
+      tab.id ||= 'tab-' + tab.dataset.tab;
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-controls', tab.dataset.tab!);
+      tab.setAttribute('aria-selected', String(tab.classList.contains('active')));
+      tab.tabIndex = tab.classList.contains('active') ? 0 : -1;
+      panel?.setAttribute('role', 'tabpanel');
+      panel?.setAttribute('aria-labelledby', tab.id);
+      tab.addEventListener('keydown', event => {
+        const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: tabs.length - 1 }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        const target = tabs[(next + tabs.length) % tabs.length];
+        target.focus();
+        target.click();
+      });
       tab.addEventListener('click', (event) => {
         const target = event.currentTarget as HTMLElement;
         const tabName = target.dataset.tab as TabName;
@@ -123,7 +141,10 @@ class PopupManager {
 
   private switchTab(tabName: TabName): void {
     // Update tab buttons
-    document.querySelectorAll('.tab').forEach((tab) => {
+    document.querySelectorAll<HTMLElement>('.tab').forEach((tab) => {
+      const selected = tab.dataset.tab === tabName;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
       tab.classList.remove('active');
     });
 

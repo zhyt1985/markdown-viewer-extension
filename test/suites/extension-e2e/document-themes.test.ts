@@ -62,7 +62,11 @@ test('Chromium shares persisted theme pairs between popup and reader without sav
     }`);
     await reader.click('#download-btn');
     assert.match(await reader.locator('.mv-action-menu').innerText(), /Midnight|深夜蓝/);
-    await reader.getByRole('menuitem', { name: /DOCX/ }).click();
+    await reader.keyboard.press('Escape');
+    await reader.click('#export-details-btn');
+    assert.match(await reader.locator('#reader-export section').innerText(), /Midnight|深夜蓝/);
+    await reader.locator('#reader-export input[value="Word"]').check();
+    await reader.locator('#reader-export footer button:last-child').click();
     await waitFor(reader, "() => Boolean(window.finishThemeExportPermission)");
     await reader.emulateMedia({ colorScheme: 'light' });
     await evalJs(reader, "() => window.finishThemeExportPermission()");
@@ -82,6 +86,35 @@ test('Chromium shares persisted theme pairs between popup and reader without sav
     assert.equal(await evalJs(popup, "async () => (await chrome.storage.local.get('markdownViewerSettings')).markdownViewerSettings.documentThemeMode"), 'fixed');
     await reader.emulateMedia({ colorScheme: 'light' });
     await waitFor(reader, "() => document.documentElement.classList.contains('light')");
+
+    // A screen preference must not be serialized into HTML, even on retry.
+    await reader.click('#reader-more');
+    await reader.click('#reader-typography summary');
+    await reader.click('#reader-desktop-preset');
+    assert.equal(await reader.locator('#reader-size').inputValue(), '16px');
+    assert.equal(await reader.locator('#reader-leading').inputValue(), '1.8');
+    await reader.selectOption('#reader-size', '22px');
+    await reader.selectOption('#reader-leading', '1.9');
+    assert.equal(await reader.locator('#markdown-content p').first().evaluate(node => getComputedStyle(node).fontSize), '22px');
+    await reader.keyboard.press('Escape');
+    await evalJs(reader, `() => {
+      chrome.runtime.sendMessage = async () => ({ granted: false });
+      window.platform.file.download = async () => { throw new Error('Download unavailable'); };
+    }`);
+    await reader.click('#export-details-btn');
+    await reader.locator('#reader-export input[value="HTML"]').check();
+    await reader.click('#reader-export footer button:last-child');
+    await reader.locator('#reader-export-result[role=alert]').waitFor();
+    await evalJs(reader, `() => {
+      window.platform.file.download = async blob => { window.savedHtml = await blob.text(); };
+    }`);
+    await reader.click('#reader-export-result button:first-of-type');
+    assert.equal(await reader.locator('#reader-export input:checked').inputValue(), 'HTML');
+    await reader.click('#reader-export footer button:last-child');
+    await waitFor(reader, '() => Boolean(window.savedHtml)');
+    const html = await evalJs<string>(reader, '() => window.savedHtml');
+    assert.match(html, /Theme sample/);
+    assert.doesNotMatch(html, /reader-custom-size|--reader-size:\s*22px/);
   } finally {
     await harness.close();
   }

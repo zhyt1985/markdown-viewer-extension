@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld('desktop', {
   openWithEncoding: encoding => ipcRenderer.invoke('desktop:open', encoding),
   newDocument: () => ipcRenderer.invoke('desktop:new'),
   session: () => ipcRenderer.invoke('desktop:session'),
+  relocateSessionFile: (operation, id) => ipcRenderer.invoke('desktop:session-relocate', operation, id),
+  profileBackup: (operation, token) => ipcRenderer.invoke('desktop:profile-backup', operation, token),
   pendingOpens: () => ipcRenderer.invoke('desktop:pending-opens'),
   openDroppedFiles: files => {
     if(!Array.isArray(files)||!files.length||files.length>32)throw Error('每次最多拖入 32 个文件或文件夹');
@@ -62,6 +64,7 @@ contextBridge.exposeInMainWorld('desktop', {
   closeTabs: payload => ipcRenderer.invoke('desktop:close-tabs',payload),
   updateDraft: payload => ipcRenderer.invoke('desktop:draft', payload),
   save: payload => ipcRenderer.invoke('desktop:save', payload),
+  compareDisk: id => ipcRenderer.invoke('desktop:compare-disk', id),
   reload: id => ipcRenderer.invoke('desktop:reload', id),
   onFileChange: handler => {
     const listener = (_event, change) => handler(change);
@@ -73,6 +76,7 @@ contextBridge.exposeInMainWorld('desktop', {
   revealWorkspaceFile: documentId => ipcRenderer.invoke('desktop:workspace-reveal', documentId),
   openWorkspaceFile: payload => ipcRenderer.invoke('desktop:workspace-file', payload),
   closeWorkspace: id => ipcRenderer.invoke('desktop:workspace-close', id),
+  revealLastExport: () => ipcRenderer.invoke('desktop:reveal-last-export'),
   exportDocument: payload => ipcRenderer.invoke('desktop:export', payload),
   cancelPdfPreview: requestId => ipcRenderer.invoke('desktop:cancel-pdf-preview', requestId),
   imageAction: payload => ipcRenderer.invoke('desktop:image-action', payload),

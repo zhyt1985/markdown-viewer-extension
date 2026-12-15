@@ -1,4 +1,4 @@
-import { launchDesktop, openFile, openWorkspace, exportFile, cancelExport, openSettings, closeDialogs, selectNav, documentMenu } from './ui-helpers.js';
+import { showFiles, launchDesktop, openFile, openWorkspace, exportFile, cancelExport, openSettings, closeDialogs, selectNav, documentMenu } from './ui-helpers.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -39,11 +39,14 @@ test('real workspace tree, tabs, reading state and export remain correctly scope
     await t.test('loads a lazy tree and parent-relative images without duplicating tabs', async () => {
       assert.equal(await page.locator('.tree-file[data-name="A.md"]').count(), 0);
       assert.equal(await page.locator('.tree-file[data-name="unsupported.bin"]').isDisabled(), true);
+      await showFiles(page);
       await page.locator('.tree-dir[data-name="章节"]').click(); await wait(page, '!document.querySelector("#open").disabled');
+      await showFiles(page);
       await page.locator('.tree-file[data-name="A.md"]').click(); await wait(page, '!document.querySelector("#open").disabled');
       assert.match(await page.locator('#status').innerText(), /预览完成/);
       assert.equal(await page.locator('#markdown-content h1').innerText(), '工作区 A');
       assert.equal(await page.evaluate('document.querySelector("#markdown-content img").naturalWidth > 0'), true);
+      await showFiles(page);
       await page.locator('.tree-file[data-name="A.md"]').click(); await wait(page, '!document.querySelector("#open").disabled');
       assert.equal(await page.locator('.document-tab').count(), 1);
     });
@@ -52,6 +55,8 @@ test('real workspace tree, tabs, reading state and export remain correctly scope
       await page.evaluate('document.getElementById("reader").scrollTo({top:1300, behavior:"instant"})'); await wait(page, 'document.getElementById("reader").scrollTop > 1200');
       savedPosition = await page.evaluate('document.getElementById("reader").scrollTop');
       assert.equal(await page.evaluate('Math.round(document.getElementById("desktop-toolbar").getBoundingClientRect().top)'), await page.evaluate('document.getElementById("app-header").getBoundingClientRect().height + document.getElementById("tabs").getBoundingClientRect().height'));
+      assert.equal(await page.isVisible('#navigation-sheet'), false);
+      await showFiles(page);
       await page.locator('.tree-file[data-name="B.md"]').click(); await wait(page, '!document.querySelector("#open").disabled');
       assert.equal(await page.locator('#markdown-content h1').innerText(), '工作区 B');
       assert.equal(await page.locator('.document-tab').count(), 2);
@@ -65,6 +70,7 @@ test('real workspace tree, tabs, reading state and export remain correctly scope
     });
     await t.test('refreshes folder contents and rejects forged or closed entry access', async () => {
       await fs.writeFile(path.join(folder, '新增.md'), '# 新增文件');
+      await showFiles(page);
       await page.locator('.workspace-refresh').click(); await wait(page, '!document.querySelector("#open").disabled');
       assert.equal(await page.locator('.tree-file[data-name="新增.md"]').count(), 1);
       await page.screenshot({ path: path.join(artifacts, 'workspace.png') });
@@ -82,6 +88,7 @@ test('real workspace tree, tabs, reading state and export remain correctly scope
       await exportFile(page, 'pdf');
       for (let i = 0; i < 100 && !await app.evaluate(() => typeof globalThis.__finishWorkspaceSave === 'function'); i++) await page.waitForTimeout(25);
       assert.equal(await app.evaluate(() => typeof globalThis.__finishWorkspaceSave), 'function');
+      await showFiles(page);
       await page.locator('.workspace-close').click(); await wait(page, '!document.querySelector("#open").disabled');
       assert.equal(await page.locator('.document-tab').count(), 0);
       assert.equal(await page.locator('#markdown-content').innerText(), '');

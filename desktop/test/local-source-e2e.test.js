@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { documentMenu, launchDesktop, openFile, openWorkspace } from './ui-helpers.js';
+import { showFiles, documentMenu, launchDesktop, openFile, openWorkspace } from './ui-helpers.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const require = createRequire(new URL('../package.json', import.meta.url));
@@ -79,6 +79,7 @@ test('local text, YAML and code open as read-only tabs without disrupting Markdo
 
     await t.test('workspace opens YAML with highlighting and leaves unsupported formats disabled', async () => {
       await pick(workspace, openWorkspace);
+      await showFiles(page);
       await page.locator('.tree-file[data-name="配置.YAML"]').click();
       await ready('配置.YAML');
       assert.equal(await source().locator('.mv-source').getAttribute('data-language'), 'yaml');

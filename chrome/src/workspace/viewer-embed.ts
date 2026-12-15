@@ -306,6 +306,7 @@ function ensureWorkspaceHistoryInline(): {
 }
 
 function applyWorkspaceHistoryUi(message: WorkspaceHistoryUiMessage): void {
+  document.body.classList.add('workspace-reader');
   pendingWorkspaceHistoryUi = message;
   const controls = ensureWorkspaceHistoryInline();
   if (!controls) {

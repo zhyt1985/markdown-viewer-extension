@@ -90,6 +90,10 @@ window.createDesktopPdfPreview = (api, bindUi) => {
         pdfOptions: layout(), previewRequest: job.requestId,
       });
       if (job.canceled || response.canceled) return;
+      if (response.issues?.length) {
+        report(Error(response.issues[0].message));
+        return;
+      }
       library ||= import('./pdfjs/pdf.min.mjs').then(pdf => {
         pdf.GlobalWorkerOptions.workerSrc = new URL('./assets/pdfjs/pdf.worker.min.mjs', location.href).href;
         return pdf;

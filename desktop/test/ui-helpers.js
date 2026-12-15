@@ -17,6 +17,7 @@ export async function closeDialogs(page) {
       page.locator('dialog[open] [data-shell-close]').first().click(),
     ]);
   }
+  if (await page.isVisible('#navigation-sheet')) await page.keyboard.press('Escape');
 }
 export async function openFile(page) {
   await closeDialogs(page);
@@ -35,5 +36,12 @@ export async function cancelExport(page) {
   await closeDialogs(page);
 }
 export async function openSettings(page) { await closeDialogs(page); await page.click('#settings-open'); }
-export async function selectNav(page, name) { await closeDialogs(page); await page.locator(`.shell-activity [data-shell-nav="${name}"]`).click(); }
+export async function selectNav(page, name) {
+  if (await page.locator('dialog[open]').count()) await closeDialogs(page);
+  if (!await page.isVisible('#navigation-sheet')) await page.keyboard.press('Control+b');
+  await page.locator(`.shell-activity [data-shell-nav="${name}"]`).click();
+}
+export async function showFiles(page) {
+  if (!await page.isVisible('#files-panel')) await selectNav(page, 'files');
+}
 export async function documentMenu(page, id) { await closeDialogs(page); await page.click('[data-shell-action="document-menu"]'); await page.click(id); }

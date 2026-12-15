@@ -1,4 +1,4 @@
-import { launchDesktop, openFile, openWorkspace, exportFile, cancelExport, openSettings, closeDialogs, selectNav, documentMenu } from './ui-helpers.js';
+import { showFiles, launchDesktop, openFile, openWorkspace, exportFile, cancelExport, openSettings, closeDialogs, selectNav, documentMenu } from './ui-helpers.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -41,8 +41,11 @@ test('workspace session, recent files and scoped search work across real restart
     await launch();
     await app.evaluate(({ dialog }, selected) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] }); }, folder);
     await openWorkspace(page); await ready(page);
+    await showFiles(page);
     await page.locator('.tree-file[data-name="B.md"]').click(); await ready(page);
+    await showFiles(page);
     await page.locator('.tree-dir[data-name="子目录"]').click(); await ready(page);
+    await showFiles(page);
     await page.locator('.tree-file[data-name="长文.md"]').click(); await ready(page);
     await page.evaluate('document.getElementById("reader").scrollTo({top:1500, behavior:"instant"})');
     await page.waitForFunction(() => document.getElementById("reader").scrollTop > 1400); const position = await page.evaluate('document.getElementById("reader").scrollTop');
@@ -59,6 +62,21 @@ test('workspace session, recent files and scoped search work across real restart
       assert.equal(await page.locator('#markdown-content h1').innerText(), 'B 文档');
       assert.equal(await page.locator('.document-tab').count(), 2);
       assert.equal(await page.evaluate('window.desktop.openRecent("forged").then(() => false, () => true)'), true);
+    });
+    await t.test('quick search opens commands and jumps to workspace content using the keyboard', async () => {
+      await page.click('#quick-open');
+      await page.fill('#quick-query','> 快捷键');
+      await page.press('#quick-query','Enter');
+      await page.locator('#help-dialog[open]').waitFor();
+      await page.keyboard.press('Escape');
+      await page.click('#quick-open');
+      await page.click('[data-quick-scope="content"]');
+      await page.fill('#quick-query','needle');
+      await page.press('#quick-query','Enter');
+      await page.locator('#quick-results button').filter({hasText:'检索命中 NEEDLE'}).waitFor();
+      await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); await ready(page);
+      assert.equal(await page.locator('.search-line-target').innerText(), '检索命中 NEEDLE');
+      await page.locator('.tab-open',{hasText:'B.md'}).click(); await ready(page);
     });
     await t.test('finds nested filenames and text, then locates the source block', async () => {
       await search('长文', 'filename'); assert.equal(await page.locator('.search-result').count(), 1);
@@ -90,6 +108,7 @@ test('workspace session, recent files and scoped search work across real restart
         globalThis.__restoreSearchRead = () => { fs.open = original; globalThis.__releaseSearchRead(); };
       });
       try {
+        await selectNav(page, 'search');
         await page.fill('#search-query', '正文'); await page.click('#search-start');
         await app.evaluate(() => globalThis.__searchReadStarted);
         await page.waitForFunction(() => /^正在检索 · 已扫描 \d+ 个 Markdown 文件/.test(document.getElementById('search-status').textContent));
@@ -111,7 +130,7 @@ test('workspace session, recent files and scoped search work across real restart
       assert.match(await page.locator('#session-status').innerText(), /文档未恢复.*B.md/);
       assert.equal(await page.locator('#markdown-content h1').innerText(), '重启长文');
       await selectNav(page, 'recent');
-      await page.click('#clear-recent'); await ready(page);
+      await page.click('#clear-recent'); await page.click('#maintenance-confirm'); await ready(page);
       await page.waitForFunction(() => document.querySelectorAll('.recent-open').length === 0);
       assert.equal(await page.locator('.document-tab').count(), 1);
       assert.equal(await page.locator('#markdown-content h1').innerText(), '重启长文');
@@ -143,6 +162,7 @@ test('workspace session, recent files and scoped search work across real restart
       await selectNav(page, 'recent');
       assert.equal(await page.locator('.recent-workspace-open').count(), 0);
       await selectNav(page, 'files');
+      await showFiles(page);
       await page.locator('.workspace-close').click(); await ready(page);
       await close(); await launch();
       await selectNav(page, 'recent');
@@ -164,10 +184,11 @@ test('workspace session, recent files and scoped search work across real restart
       await selectNav(page, 'recent');
       assert.equal(await page.locator('.recent-workspace-open').count(), 0);
       await selectNav(page, 'files');
+      await showFiles(page);
       await page.locator('.workspace-close').click(); await ready(page);
       await selectNav(page, 'recent');
       await item.waitFor();
-      await page.click('#clear-recent'); await ready(page);
+      await page.click('#clear-recent'); await page.click('#maintenance-confirm'); await ready(page);
       await item.waitFor({ state: 'detached' });
       await close(); await launch();
       assert.deepEqual(await page.evaluate(() => window.desktop.recentWorkspaces()), []);

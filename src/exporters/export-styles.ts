@@ -39,6 +39,8 @@ const HOST_STATE_TOKENS = [
   // stylesheets: the embed card-strip would zero out the EPUB content gutter,
   // and the source-surface rules would strip the exported card's max-width.
   '.mv-embed',
+  // Chrome's reading width, typography and page chrome are screen-only.
+  '.chrome-reader',
   // The source surface lives outside the content root; its rules and the flag
   // that shows it are live-viewer state only.
   '#mv-source-view',

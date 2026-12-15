@@ -18,10 +18,16 @@
       <h1 class="landing-title" data-i18n="workspace_title">Workspace</h1>
       <p class="landing-desc" data-i18n="workspace_desc">Open a local directory or drop files and folders here to browse and preview supported files.</p>
 
+      <div class="landing-actions">
+      <button id="pick-file" class="landing-btn" data-i18n="open_file">Open File</button>
       <button id="pick-directory" class="landing-btn">
         <span id="pick-icon" class="landing-btn-icon"></span>
         <span data-i18n="workspace_choose_directory">Choose Directory</span>
       </button>
+      </div>
+      <section id="workspace-file-access" class="workspace-file-access" hidden>
+        <p></p><button id="workspace-file-access-guide"></button>
+      </section>
       <div id="recent-workspaces" class="recent-workspaces" style="display:none;">
         <h3 class="recent-title" data-i18n="workspace_recent">Recent Workspaces</h3>
         <div id="recent-list" class="recent-list"></div>
@@ -31,19 +37,35 @@
 
   <!-- Workspace layout -->
   <div id="workspace" class="workspace" style="display:none;">
+    <header class="workspace-bar">
+      <img src="../../icons/icon48.png" alt="docu.md" width="30" height="30">
+      <button id="browse-workspace" data-i18n-attr="title:workspace_open" aria-haspopup="dialog" aria-controls="workspace-drawer" aria-expanded="false">
+        <span id="browse-icon" aria-hidden="true"></span><span data-i18n="workspace_title">Workspace</span>
+      </button>
+      <span id="workspace-path" dir="auto"></span>
+      <button id="find-file" data-i18n-attr="title:workspace_search_title,aria-label:workspace_search_title" aria-haspopup="dialog" aria-controls="workspace-drawer"></button>
+      <button id="open-file" data-i18n="open_file">Open File</button>
+    </header>
+    <nav id="workspace-tabs" data-i18n-attr="aria-label:workspace_open_documents" hidden></nav>
+    <div id="workspace-recovery" hidden>
+      <span id="workspace-recovery-message" role="status"></span>
+      <button id="workspace-recovery-pick"></button><button id="workspace-recovery-dismiss"></button>
+    </div>
     <div class="preview-pane">
       <div id="preview-empty" class="preview-empty">
         <p data-i18n="workspace_select_file">Select a file to preview</p>
       </div>
-      <iframe id="preview-frame" class="preview-frame" style="display:none;"></iframe>
+      <iframe id="preview-frame" class="preview-frame" title="Document preview" data-i18n-attr="title:workspace_document_preview" style="display:none;"></iframe>
     </div>
-    <div class="resize-handle" id="resize-handle"></div>
-    <div class="sidebar">
+    <dialog id="workspace-drawer" aria-labelledby="workspace-name">
+    <div class="resize-handle" id="resize-handle" role="separator" aria-orientation="vertical" aria-controls="workspace-sidebar" aria-label="File panel width" data-i18n-attr="aria-label:workspace_panel_width" tabindex="0"></div>
+    <div class="sidebar" id="workspace-sidebar">
       <div class="sidebar-header">
         <span id="workspace-name" class="workspace-name"></span>
         <div class="sidebar-actions">
-          <button id="toggle-search" class="sidebar-btn" data-i18n-attr="title:workspace_search_title,aria-label:workspace_search_title"></button>
+          <button id="toggle-search" class="sidebar-btn" aria-expanded="false" aria-controls="sidebar-search" data-i18n-attr="title:workspace_search_title,aria-label:workspace_search_title"></button>
           <button id="change-directory" class="sidebar-btn" data-i18n-attr="title:workspace_change_directory,aria-label:workspace_change_directory"></button>
+          <button id="close-workspace" class="sidebar-btn" data-i18n-attr="aria-label:close,title:close">×</button>
         </div>
       </div>
       <div id="sidebar-search" class="sidebar-search hidden">
@@ -52,8 +74,14 @@
       </div>
       <div id="file-tree" class="file-tree"></div>
     </div>
+    </dialog>
   </div>
 
+  <dialog id="workspace-access-dialog" aria-labelledby="workspace-access-title">
+    <h2 id="workspace-access-title"></h2><p id="workspace-access-note"></p>
+    <ol></ol><output id="workspace-access-status" role="status"></output>
+    <footer><button id="workspace-access-close" autofocus></button><button id="workspace-access-settings"></button><button id="workspace-access-recheck"></button></footer>
+  </dialog>
   <div id="drop-overlay" class="drop-overlay" data-i18n="workspace_desc" aria-hidden="true">
     Open a local directory or drop files and folders here to browse and preview supported files.
   </div>

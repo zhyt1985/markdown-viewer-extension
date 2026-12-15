@@ -7,6 +7,7 @@ import { openSearchPanel, search, searchKeymap, highlightSelectionMatches } from
 
 const editable = new Compartment();
 const editorLanguage = new Compartment();
+const sourceGutter = new Compartment();
 const chinesePhrases = {'Find':'查找','Search':'查找','Replace':'替换','next':'下一个','previous':'上一个','all':'全部',
   'match case':'区分大小写','regexp':'正则表达式','by word':'整词','replace':'替换','replace all':'全部替换','close':'关闭',
   'Fold line':'折叠行','Unfold line':'展开行','to':'到','Go to line':'转到行','go':'前往'};
@@ -20,6 +21,7 @@ const states = new Map<string,{state:EditorState;scrollTop:number}>();
 let selected: string | null = null;
 let disabled = true, switching = false;
 let composing = false;
+let sourceNumbers = true;
 let documentRevision = 0;
 const notify = () => document.dispatchEvent(new Event('desktop:editor-history'));
 // Follow the application's color scheme independently of the document theme.
@@ -30,7 +32,7 @@ const highlightStyle=HighlightStyle.define(defaultHighlightStyle.specs.map(spec=
   ...(spec.color?{color:`light-dark(${spec.color}, ${darkColors[String(spec.color)]||'var(--shell-text)'})`}:{})})));
 function createState(text:string) {
   return EditorState.create({doc:text,extensions:[
-    lineNumbers(),highlightActiveLineGutter(),highlightActiveLine(),drawSelection(),highlightSpecialChars(),
+    sourceGutter.of(sourceNumbers ? lineNumbers() : []),highlightActiveLineGutter(),highlightActiveLine(),drawSelection(),highlightSpecialChars(),
     history({minDepth:100}),foldGutter(),indentOnInput(),bracketMatching(),syntaxHighlighting(highlightStyle),markdown(),
     EditorView.lineWrapping,search({top:true}),highlightSelectionMatches(),
     keymap.of([{key:'Mod-h',run:openSearchPanel},...searchKeymap,...historyKeymap,...defaultKeymap,...foldKeymap,indentWithTab]),
@@ -44,7 +46,7 @@ function createState(text:string) {
         {detail:{documentId:selected,line:update.state.doc.lineAt(update.state.selection.main.head).number}}));
     }),
     EditorView.theme({
-      '&':{height:'100%',fontFamily:'Consolas,"Microsoft YaHei",monospace',fontSize:'13px',color:'var(--shell-text)',backgroundColor:'var(--shell-surface)'},
+      '&':{height:'100%',fontFamily:'Consolas,"Microsoft YaHei",monospace',fontSize:'var(--shell-source-size,13px)',color:'var(--shell-text)',backgroundColor:'var(--shell-surface)'},
       '.cm-scroller':{overflow:'auto',fontFamily:'inherit',lineHeight:'1.8'},
       '.cm-content':{padding:'16px 0',caretColor:'var(--shell-text)'},'.cm-line':{padding:'0 14px'},
       '.cm-gutters':{backgroundColor:'var(--shell-subtle)',color:'var(--shell-muted)',borderRight:'1px solid var(--shell-line)'},
@@ -99,6 +101,11 @@ const controller = {
     if(select)view.focus();
   },
   focus:()=>view.focus(),
+  configureLineNumbers(show:boolean) {
+    if (sourceNumbers === show) return;
+    sourceNumbers = show;
+    view.dispatch({effects:sourceGutter.reconfigure(show ? lineNumbers() : [])});
+  },
   renameDocument(from:string,to:string){
     if(selected===from)selected=to;
     const cached=states.get(from);if(cached){states.set(to,cached);states.delete(from);}
@@ -119,6 +126,7 @@ const controller = {
       view.dispatch({effects:[
         editable.reconfigure([EditorState.readOnly.of(disabled),EditorView.editable.of(!disabled)]),
         editorLanguage.reconfigure(localizedEditorUi()),
+        sourceGutter.reconfigure(sourceNumbers ? lineNumbers() : []),
       ]});
       const top=previous?.state.doc.toString()===normalized?previous.scrollTop:0;
       view.requestMeasure({read:()=>top,write:value=>{view.scrollDOM.scrollTop=value;}});

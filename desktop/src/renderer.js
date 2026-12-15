@@ -12,6 +12,9 @@ let recentGeneration = 0;
 let exporting = false;
 let exportPromise = null;
 let lastTask = null;
+let previewIssues;
+let missingSessionFiles = [];
+let sessionWarnings = [];
 let editState = null;
 let editQueue = Promise.resolve();
 let editTimer;
@@ -180,7 +183,11 @@ function resourceFolderControls(busy) {
   for (const remove of folderList.querySelectorAll('button')) remove.disabled = busy || !available;
 }
 function controls() {
+  syncSaveNotice();
   const busy = opening || booting;
+  document.getElementById('session-recovery-open').disabled = busy;
+  syncBackupButtons();
+  syncResourceNotice();
   document.getElementById('workspace-reveal').disabled = busy || !editState?.documentPath || !workspaceViews.size;
   if (workspaceMarker && (workspaceMarker.documentId !== activeId || !workspaceMarker.button.isConnected)) {
     workspaceMarker.button.removeAttribute('aria-current');
@@ -190,7 +197,7 @@ function controls() {
   assetControls();
   resourceFolderControls(busy);
   const editable = Boolean(editState && !editState.readOnly);
-  for (const id of ['settings-apply', 'settings-reset']) {
+  for (const id of ['settings-apply', 'settings-reset', 'settings-reset-group']) {
     document.getElementById(id).disabled = busy || settingsLoading || !settingsDefinition;
   }
   for (const field of document.querySelectorAll('[data-setting-key]')) field.disabled = busy || settingsLoading;
@@ -264,7 +271,7 @@ function updatePreview() {
     bindUi(status, "正在更新预览，仍可继续编辑…");
     await window.desktopViewer.snapshotDom(selected);
     if(!current())return;
-    await waitForImages();
+    await checkPreviewResources(selected, current);
     if(!current())return;
     const diagnostics=window.desktopViewer.diagnostics();
     if(diagnostics.length)throw Error(ui("渲染诊断：{0}", JSON.stringify(diagnostics)));
@@ -290,6 +297,9 @@ function fileStatus() {
   const fileNotice = document.getElementById('file-status');
   const changed = Boolean(editState && diskChanges.has(editState.documentId));
   fileNotice.classList.toggle('external-change', changed);
+  const conflict = changed && !editState.readOnly && !editState.untitled;
+  document.getElementById('compare-open').hidden = !conflict || Boolean(diskChanges.get(editState.documentId)?.error);
+  document.getElementById('conflict-copy').hidden = !conflict;
   fileNotice.textContent = changed
     ? ui("磁盘文件有变化{0}。{1}", diskChanges.get(editState.documentId)?.error ? ui("或暂不可用") : '', editorDirty() ? ui("编辑稿已保留；请另存为，或重新载入磁盘并放弃编辑。") : ui("可重新载入；自动刷新关闭时保留当前内容。"))
     : editState?.untitled ? ui("未命名文档尚未保存到文件。相对图片和本机资源将在首次保存后解析。") : editorDirty() ? ui("有未保存的修改。") : '';
@@ -321,9 +331,35 @@ document.addEventListener('desktop:editor-input', () => {
 });
 document.addEventListener('desktop:editor-composition',()=>{if(editor.composing)cancelPreview();else {schedulePreview();void drainExternalOpens();}});
 document.getElementById('preview-draft').addEventListener('click', () => { void navigate(() => window.desktop.activate(editState.documentId)); });
-for (const [id, saveAs, encoding] of [['save', false], ['save-as', true], ['save-as-utf8', true, 'utf-8']]) document.getElementById(id).addEventListener('click', () => {
-  void navigate(() => window.desktop.save({ documentId: editState.documentId, revision: editState.revision, saveAs, encoding }));
-});
+let failedSave;
+const saveNotice = document.getElementById('save-notice');
+function syncSaveNotice() {
+  saveNotice.hidden = !failedSave || failedSave.documentId !== editState?.documentId;
+  for (const id of ['save-retry','save-copy']) document.getElementById(id).disabled = opening || !editState || editState.readOnly;
+}
+const saveErrorText = error => String(error.message || error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
+function saveCurrent(saveAs, encoding) {
+  if (!editState || editState.readOnly || opening || booting) return;
+  const id = editState.documentId;
+  return navigate(async () => {
+    try {
+      const result = await window.desktop.save({ documentId: id, revision: editState.revision, saveAs, encoding });
+      if (result && failedSave?.documentId === id) failedSave = null;
+      return result;
+    } catch (error) {
+      const reason = saveErrorText(error);
+      failedSave = { documentId:id, saveAs, encoding, reason };
+      bindUi(document.getElementById('save-notice-text'), '无法保存文件，编辑稿仍保留。{0}', reason.replace(/^SAVE_CONFLICT:\s*/, ''));
+      throw error;
+    }
+  });
+}
+for (const [id, saveAs, encoding] of [['save', false], ['save-as', true], ['save-as-utf8', true, 'utf-8']]) {
+  document.getElementById(id).onclick = () => { void saveCurrent(saveAs, encoding); };
+}
+document.getElementById('save-retry').onclick = () => { if (!saveNotice.hidden) void saveCurrent(failedSave.saveAs, failedSave.encoding); };
+document.getElementById('save-copy').onclick = () => { if (!saveNotice.hidden) void saveCurrent(true, failedSave.encoding); };
+document.getElementById('save-notice-close').onclick = () => { failedSave = null; syncSaveNotice(); };
 document.getElementById('reload-file').addEventListener('click', () => { void navigate(() => window.desktop.reload(editState.documentId)); });
 document.addEventListener('keydown', event => {
   if (!(event.ctrlKey || event.metaKey) || event.altKey || document.querySelector('dialog[open]')) return;
@@ -347,11 +383,82 @@ window.desktop.onFileChange(change => {
 });
 document.getElementById('auto-refresh').addEventListener('change', () => { fileStatus(); void refreshChangedFile(); });
 async function waitForImages() {
-  await Promise.all([...document.querySelectorAll('#markdown-content img')].map(async image => {
+  const results = await Promise.allSettled([...document.querySelectorAll('#markdown-content img')].map(async image => {
     await image.decode();
     if (!image.naturalWidth) throw new Error(ui("图片无法加载：{0}", image.getAttribute('src')));
   }));
+  return results.find(result => result.status === 'rejected')?.reason;
 }
+async function checkPreviewResources(selected, current) {
+  const failed = await waitForImages();
+  if (!current()) return;
+  const issues = window.desktopViewer.resourceIssues();
+  previewIssues = { documentId:selected.documentId, documentVersion:selected.documentVersion, issues };
+  if (failed) throw issues.length ? Error(issues[0].message) : failed;
+}
+function issueVersionMatches(snapshot) {
+  return !!snapshot && snapshot.documentId === editState?.documentId && snapshot.documentVersion === editState.documentVersion && !editorPending();
+}
+function canLocateIssue(issue) {
+  return Number.isSafeInteger(issue?.line) && issue.line > 0 && !!editState && (!editState.readOnly || Boolean(editState.diagramType));
+}
+function jumpToIssue(snapshot, issue) {
+  if (opening || !issueVersionMatches(snapshot) || !canLocateIssue(issue)) return false;
+  document.querySelector('dialog[open]')?.close();
+  if (editState.diagramType) {
+    const source = document.getElementById('mv-source-view');
+    if (source?.hidden) document.getElementById('diagram-source').click();
+    const line = source?.querySelector(`[data-line-number="${issue.line}"]`);
+    if (line) {
+      line.tabIndex = -1;
+      line.focus({ preventScroll:true });
+      line.scrollIntoView({ block:'center' });
+    }
+  } else {
+    window.desktopShell.mode('source');
+    editor.revealLine(issue.line, true);
+  }
+  return true;
+}
+function syncResourceNotice() {
+  const shown = !opening && !previewRunning && issueVersionMatches(previewIssues) && previewIssues.issues.length;
+  const notice = document.getElementById('resource-notice');
+  notice.hidden = !shown;
+  if (shown) {
+    const line = previewIssues.issues.find(canLocateIssue);
+    const direct = document.getElementById('resource-notice-source');
+    direct.hidden = !line;
+    direct.onclick = () => jumpToIssue(previewIssues, line);
+    const summary = document.getElementById('resource-notice-summary');
+    const label = ui('发现 {0} 处资源或渲染问题', previewIssues.issues.length);
+    if (summary.textContent !== label) bindUi(summary, '发现 {0} 处资源或渲染问题', previewIssues.issues.length);
+  }
+}
+function openResourceIssues(snapshot) {
+  if (!snapshot?.issues?.length) return;
+  const rows = snapshot.issues.map(issue => {
+    const row = document.createElement('li');
+    const detail = document.createElement('div');
+    const title = document.createElement('strong'); title.textContent = issue.label || issue.message;
+    detail.append(title);
+    if (issue.line) { const line = document.createElement('p'); bindUi(line, '第 {0} 行', issue.line); detail.append(line); }
+    if (issue.label && issue.message) { const message = document.createElement('p'); message.textContent = issue.message; detail.append(message); }
+    row.append(detail);
+    if (canLocateIssue(issue) && issueVersionMatches(snapshot)) {
+      const jump = document.createElement('button'); jump.className = 'shell-secondary';
+      bindUi(jump, '定位源码'); bindUiAttribute(jump, 'aria-label', '定位源码第 {0} 行', issue.line);
+      jump.onclick = () => jumpToIssue(snapshot, issue);
+      row.append(jump);
+    }
+    return row;
+  });
+  bindUi(document.getElementById('resource-issues-summary'), '发现 {0} 处资源或渲染问题', rows.length);
+  document.getElementById('resource-issue-rows').replaceChildren(...rows);
+  document.getElementById('resource-issues-folders').disabled = document.getElementById('resource-folders-open').disabled;
+  window.desktopShell.dialog('resource-issues-dialog');
+}
+document.getElementById('resource-notice-open').onclick = () => openResourceIssues(previewIssues);
+document.getElementById('resource-issues-folders').onclick = () => document.getElementById('resource-folders-open').click();
 function activateTab(id) {
   if (openingPreview && id !== activeId && tabItems.some(item => item.documentId === id)) {
     const progress = openingPreview;
@@ -399,6 +506,7 @@ async function navigate(load,route=null) {
       if(visits.length>100)visits.shift();visitIndex=visits.length-1;
     }
     editState = selected;
+    window.desktopShell?.closeNavigation(false);
     if (selected.readOnly) editor.clear(true);
     else editor.showDocument(selected.documentId, selected.markdown, Boolean(selected.reloaded));
     await window.desktopViewer.prepareReadingState(selected.documentId);
@@ -428,7 +536,8 @@ async function navigate(load,route=null) {
     }
     await window.desktopViewer.snapshotDom(selected);
     if (progress?.next) return;
-    await (progress ? Promise.race([waitForImages(), progress.interrupted]) : waitForImages());
+    const resources = checkPreviewResources(selected, () => !progress?.next && editState === selected);
+    await (progress ? Promise.race([resources, progress.interrupted]) : resources);
     if (progress?.next) return;
     stopTrackingScroll();
     const diagnostics = window.desktopViewer.diagnostics();
@@ -504,18 +613,56 @@ document.getElementById('encoding-form').addEventListener('submit', event => {
   void openFromPicker(() => window.desktop.openWithEncoding(encoding));
 });
 document.getElementById('new-document').addEventListener('click',()=>{void navigate(()=>window.desktop.newDocument()).then(()=>{if(editState?.untitled)editor.focus();});});
-function importHtml(fromFile) {
-  const origin = fromFile ? { documentId: editState.documentId, documentVersion: editState.documentVersion } : {};
-  return navigate(async () => {
+const htmlConversion = document.getElementById('html-conversion-dialog');
+const htmlConversionStatus = document.getElementById('html-conversion-status');
+const htmlConversionPreview = document.getElementById('html-conversion-preview');
+const htmlConversionConfirm = document.getElementById('html-conversion-confirm');
+let conversionRequest;
+async function importHtml(fromFile) {
+  if (opening || booting || htmlConversion.open) return;
+  const source = editState;
+  if (fromFile && !source?.html) return;
+  const origin = fromFile ? { documentId:source.documentId, documentVersion:source.documentVersion } : {};
+  const request = conversionRequest = {};
+  htmlConversionPreview.textContent = '';
+  htmlConversionConfirm.disabled = true;
+  bindUi(htmlConversionStatus, '正在转换…');
+  window.desktopShell.openHtmlConversion();
+  const valid = () => conversionRequest === request && htmlConversion.open;
+  try {
     const html = await window.desktop.htmlImport('source', origin);
-    const readImage = fromFile ? source => window.desktop.htmlImport('image', { ...origin, source }) : undefined;
+    const readImage = fromFile ? source => valid() ? window.desktop.htmlImport('image', { ...origin, source }) : null : undefined;
     const { markdown, omitted } = await window.desktopViewer.convertLocalHtml(html, readImage);
-    const draft = await window.desktop.htmlImport('draft', { ...origin, markdown });
-    return { ...draft, htmlImportOmitted: omitted };
-  });
+    if (!valid()) return;
+    if (!markdown.trim()) { bindUi(htmlConversionStatus, 'HTML 中没有可转换的正文'); return; }
+    const preview = markdown.slice(0, 24000).replace(/data:image\/[^;]+;base64,[A-Za-z0-9+/=]+/g, ui('嵌入图片'));
+    htmlConversionPreview.textContent = preview + (markdown.length > 24000 ? '\n…' : '');
+    bindUi(htmlConversionStatus, omitted ? '{0} 张图片无法导入。请核对以下内容。' : '请核对以下内容。', omitted);
+    request.commit = () => navigate(async () => ({
+      ...await window.desktop.htmlImport('draft', { ...origin, markdown }), htmlImportOmitted:omitted,
+    }));
+    htmlConversionConfirm.disabled = false;
+  } catch (error) {
+    if (valid()) {
+      const reason = saveErrorText(error);
+      bindUi(htmlConversionStatus, '操作失败：{0}', reason);
+      bindUi(status, '操作失败：{0}', reason);
+    }
+  }
 }
-document.getElementById('convert-html').addEventListener('click', () => { void importHtml(true); });
-document.getElementById('paste-html').addEventListener('click', () => { void importHtml(false); });
+htmlConversion.addEventListener('close', () => {
+  if (htmlConversion.open) return;
+  conversionRequest = undefined;
+  htmlConversionPreview.textContent = '';
+});
+htmlConversionConfirm.onclick = () => {
+  const commit = conversionRequest?.commit;
+  if (!commit) return;
+  htmlConversion.close();
+  void commit();
+};
+document.getElementById('convert-html').onclick = () => { void importHtml(true); };
+document.getElementById('paste-html').onclick = () => { void importHtml(false); };
 function changeResourceFolders(action, id) {
   const message = document.getElementById('resource-folder-status');
   message.textContent = '';
@@ -562,6 +709,7 @@ async function drainExternalOpens() {
         for(const workspace of result.workspaces) {
           try {await showWorkspace(workspace);}catch(error){issues.push(ui("目录加载失败：{0}（{1}）", workspace.name, error.message));}
         }
+        if (result.workspaces.length && !result.selected) window.desktopShell.nav('files');
         reportOpenWarnings(issues);
         return result.selected;
       });
@@ -596,11 +744,25 @@ function updateTabs(items, selectedId) {
   const activeVisit=visits[visitIndex];visits=visits.filter(item=>items.some(tab=>tab.documentId===item.id));visitIndex=activeVisit?visits.indexOf(activeVisit):-1;
   tabItems = items; activeId = selectedId;
   editor.retain(items.map(item => item.documentId));
-  const container = document.getElementById('tabs'); container.replaceChildren();
+  const container = document.getElementById('tabs');
+  const focused = document.activeElement;
+  const focusedTab = container.contains(focused) ? focused.closest('.document-tab') : null;
+  const focusedAction = focusedTab && focused.className;
+  container.replaceChildren();
+  const panel = document.getElementById('document-pane');
+  if (selectedId) {
+    panel.setAttribute('role', 'tabpanel');
+    panel.setAttribute('aria-labelledby', `document-tab-${selectedId}`);
+  } else {
+    panel.removeAttribute('role');
+    panel.removeAttribute('aria-labelledby');
+  }
   for (const item of items) {
     const tab = document.createElement('div'); tab.className = 'document-tab'; tab.dataset.documentId = item.documentId;
     tab.classList.toggle('selected',item.documentId === selectedId);
     const open = document.createElement('button'); open.className = 'tab-open'; open.textContent = `${uiFilename(item)}${item.dirty ? ' *' : ''}${item.external ? ' ↻' : ''}`;
+    open.id = `document-tab-${item.documentId}`;
+    open.setAttribute('aria-controls', panel.id);
     open.title = item.documentPath; open.setAttribute('role', 'tab'); open.setAttribute('aria-selected', String(item.documentId === selectedId));
     open.setAttribute('aria-keyshortcuts','Shift+F10');
     open.tabIndex = item.documentId === selectedId ? 0 : -1;
@@ -609,6 +771,7 @@ function updateTabs(items, selectedId) {
     bindUiAttribute(close, 'aria-label', "关闭 {0}", uiFilename(item));
     close.addEventListener('click', () => { void closeTabs('current',item.documentId); });
     tab.append(open, close); container.append(tab);
+    if (focusedTab?.dataset.documentId === item.documentId) (focusedAction === 'tab-close' ? close : open).focus({ preventScroll:true });
   }
   controls();
 }
@@ -664,7 +827,7 @@ function renderDirectory(workspace, entryId, list, offset, { items, previousOffs
   for (const item of items) {
     const row = document.createElement('li');
     const button = document.createElement('button'); button.textContent = `${item.kind === 'directory' ? '▸ ' : ''}${item.name}`;
-    button.dataset.entryId = item.id; button.dataset.name = item.name;
+    button.title = item.name; button.dataset.entryId = item.id; button.dataset.name = item.name;
     if (item.kind === 'directory') {
       button.className = 'tree-dir'; button.setAttribute('aria-expanded', 'false');
       const children = document.createElement('ul'); children.className = 'file-tree'; children.hidden = true;
@@ -750,7 +913,7 @@ async function showWorkspace(workspace) {
 }
 document.getElementById('open-workspace').addEventListener('click', () => { void navigate(async () => {
   const workspace = await window.desktop.openWorkspace();
-  if (workspace) await showWorkspace(workspace);
+  if (workspace) { await showWorkspace(workspace); window.desktopShell.nav('files'); }
   return null;
 }); });
 function updateSearchWorkspaces() {
@@ -775,6 +938,14 @@ async function refreshRecent() {
     () => { void navigate(() => window.desktop.openRecent(item.id)); })));
   document.getElementById('recent-workspaces-list').replaceChildren(...folders.map(item => row(item.name, item.root, 'recent-workspace-open',
     () => { void reopenWorkspace(item.id); })));
+  const welcome = document.getElementById('welcome-recent');
+  welcome.hidden = !files.length;
+  welcome.querySelector('ul').replaceChildren(...files.slice(0,4).map(item => {
+    const entry = row(item.filename, item.documentPath, 'welcome-open', () => { void navigate(() => window.desktop.openRecent(item.id)); });
+    const path = document.createElement('small'); path.textContent = item.documentPath;
+    entry.firstChild.append(path);
+    return entry;
+  }));
   document.getElementById('recent-files-empty').hidden = Boolean(files.length);
   document.getElementById('recent-workspaces-empty').hidden = Boolean(folders.length);
 }
@@ -793,7 +964,9 @@ async function reopenWorkspace(id) {
   const title = view.section.querySelector('.workspace-header strong');
   title.scrollIntoView({ block:'nearest' }); title.focus({ preventScroll:true });
 }
-document.getElementById('clear-recent').addEventListener('click', () => { void navigate(async () => { await window.desktop.clearRecent(); return null; }); });
+document.getElementById('clear-recent').onclick = () => confirmMaintenance('清空最近记录', '只移除最近打开的记录，不删除文件或关闭标签。', () => {
+  void navigate(async () => { await window.desktop.clearRecent(); return null; });
+});
 function invalidateSearch() {
   if (searchId) void window.desktop.cancelSearch(searchId);
   searchId = null; document.getElementById('search-results').replaceChildren();
@@ -858,9 +1031,16 @@ function themeLabel(id) {
 
 function showThemeChoices() {
   const query = themeQuery.value.trim().toLowerCase();
+  const category = document.getElementById('theme-category');
+  const selectedCategory = category.value;
+  const chinese = globalThis.platform.i18n.getUILanguage() === 'zh_CN';
+  category.replaceChildren(new Option(ui('全部主题'), ''), new Option(ui('推荐主题'), 'recommended'),
+    ...Object.entries(settingsDefinition.themeCategories).map(([id, info]) => new Option(chinese ? info.name : info.name_en || info.name, id)));
+  category.value = selectedCategory;
   const { previewSlot } = themeSelection;
   const matches = settingsDefinition.themes.filter(item =>
     (!previewSlot || (item.category === 'dark') === (previewSlot === 'dark'))
+    && (query || !selectedCategory || (selectedCategory === 'recommended' ? recommendedThemes.includes(item.id) : item.category === selectedCategory))
     && (!query || [item.name, item.name_en, item.id].some(value => value?.toLowerCase().includes(query))));
   themeList.replaceChildren();
   function group(name, entries) {
@@ -887,10 +1067,9 @@ function showThemeChoices() {
     }
     themeList.append(section);
   }
-  if (!query) group(ui('推荐主题'), recommendedThemes.map(id => matches.find(item => item.id === id)).filter(Boolean));
-  const chinese = globalThis.platform.i18n.getUILanguage() === 'zh_CN';
+  if (!query && (!selectedCategory || selectedCategory === 'recommended')) group(ui('推荐主题'), recommendedThemes.map(id => matches.find(item => item.id === id)).filter(Boolean));
   for (const [id, category] of Object.entries(settingsDefinition.themeCategories)) {
-    group(chinese ? category.name : category.name_en || category.name, matches.filter(item => item.category === id));
+    group(chinese ? category.name : category.name_en || category.name, matches.filter(item => item.category === id && (query || selectedCategory === id || !recommendedThemes.includes(item.id))));
   }
   if (!matches.length) {
     const empty = document.createElement('p');
@@ -940,6 +1119,7 @@ function openDocumentThemes(launcher) {
   const previewSlot = themePreferences.documentThemeMode === 'system' ? (isSystemDark() ? 'dark' : 'light') : null;
   themeSelection = { document: request, launcher, base, preview: base, revision: 0, draft: { ...themePreferences }, previewSlot };
   themeQuery.value = '';
+  document.getElementById('theme-category').value = '';
   themeList.scrollTop = 0;
   bindUi(document.getElementById('document-theme-current'), '当前主题 · {0}', themeLabel(base.theme.id));
   bindUi(themeStatus, '');
@@ -1026,6 +1206,7 @@ function cancelThemeSelection(restoreFocus = true) {
 }
 
 themeQuery.addEventListener('input', showThemeChoices);
+document.getElementById('theme-category').onchange = () => { themeQuery.value = ''; showThemeChoices(); };
 themeMode.onchange = () => {
   const draft = { ...themeSelection.draft, documentThemeMode: themeMode.value };
   const slot = draft.documentThemeMode === 'system' ? (isSystemDark() ? 'dark' : 'light') : null;
@@ -1151,8 +1332,8 @@ const settingControls = {
   themeId: { group: 'document', label: '文档主题' },
   lightThemeId: { group: 'document', label: '浅色文档主题' },
   darkThemeId: { group: 'document', label: '深色文档主题' },
-  mermaidPalette: { group: 'document', label: 'Mermaid 配色', options: ['跟随文档主题', '默认', '森林', '黑白', '深色'] },
-  mermaidLook: { group: 'document', label: 'Mermaid 画法', options: ['跟随文档主题', '经典', '手绘', '现代'] },
+  mermaidPalette: { group: 'graph', label: 'Mermaid 配色', options: ['跟随文档主题', '默认', '森林', '黑白', '深色'] },
+  mermaidLook: { group: 'graph', label: 'Mermaid 画法', options: ['跟随文档主题', '经典', '手绘', '现代'] },
   frontmatterDisplay: { group: 'document', label: 'Frontmatter', options: ['隐藏', '表格', '源码'] },
   tableLayout: { group: 'document', label: '表格对齐', options: ['左对齐', '居中', '居中并铺满'] },
   imageLayout: { group: 'document', label: '图片对齐', options: ['左对齐', '居中'] },
@@ -1164,6 +1345,12 @@ const settingControls = {
   swapPanelSide: { group: 'sidebar', label: '文件侧栏显示在右侧' },
   readerSidebarWidth: { group: 'sidebar', label: '侧栏宽度（px）' },
 };
+function syncThemeFields() {
+  const system = document.getElementById('setting-documentThemeMode').value === 'system';
+  for (const key of ['themeId', ...Object.keys(pairFields)]) {
+    document.getElementById('setting-' + key).closest('label').hidden = key === 'themeId' ? system : !system;
+  }
+}
 function showSettingValues(values) {
   for (const field of document.querySelectorAll('[data-setting-key]')) {
     const value = values[field.dataset.settingKey];
@@ -1173,6 +1360,7 @@ function showSettingValues(values) {
     }
     else field.value = value;
   }
+  syncThemeFields();
 }
 function applySidebarSettings(values) {
   const app = document.getElementById('desktop-app');
@@ -1213,6 +1401,7 @@ async function initializeSettingsForm() {
     else label.append(caption, field);
     document.getElementById(`settings-${info.group}-fields`).append(label);
   }
+  document.getElementById('setting-documentThemeMode').addEventListener('change', syncThemeFields);
   settingsDefinition = definition;
   themePreferences = window.desktopViewer.readDocumentThemePreferences(definition.values);
   mermaidSaved = window.desktopViewer.readMermaidPreferences(definition.values);
@@ -1227,11 +1416,23 @@ document.addEventListener('desktop:settings-open', async () => {
   settingsLoading = true; controls();
   try {
     const values = await globalThis.platform.settings.getAll();
+    settingsDefinition.values = values;
     mermaidSettingsBaseline = window.desktopViewer.readMermaidPreferences(values);
     showSettingValues({ ...values, mermaidPalette: mermaidSettingsBaseline.palette, mermaidLook: mermaidSettingsBaseline.look });
   }
   catch (error) { bindUi(document.getElementById('settings-status'), "读取设置失败：{0}", error.message); }
   finally { settingsLoading = false; controls(); }
+});
+document.getElementById('settings-reset-group').addEventListener('click', () => {
+  const id = document.getElementById('settings-reset-group').dataset.group;
+  if (!id || !settingsDefinition || settingsLoading) return;
+  for (const field of document.getElementById(id).querySelectorAll('[data-setting-key]')) {
+    const rule = settingsDefinition.rules.find(rule => rule.key === field.dataset.settingKey);
+    if (field.type === 'checkbox') field.checked = rule.default;
+    else field.value = rule.default;
+  }
+  syncThemeFields();
+  bindUi(document.getElementById('settings-status'), '已填入默认值，点击“应用并保存”生效。');
 });
 document.getElementById('settings-reset').addEventListener('click', () => {
   showSettingValues(Object.fromEntries(settingsDefinition.rules.map(rule => [rule.key, rule.default])));
@@ -1247,7 +1448,8 @@ document.getElementById('settings-apply').addEventListener('click', () => {
   void navigate(async () => {
     try {
       await window.desktopViewer.saveSettings(values);
-      mermaidSettingsBaseline = window.desktopViewer.readMermaidPreferences(await window.platform.settings.getAll());
+      settingsDefinition.values = await window.platform.settings.getAll();
+      mermaidSettingsBaseline = window.desktopViewer.readMermaidPreferences(settingsDefinition.values);
       document.getElementById('setting-mermaidPalette').value = mermaidSettingsBaseline.palette;
       document.getElementById('setting-mermaidLook').value = mermaidSettingsBaseline.look;
       themePreferences = window.desktopViewer.readDocumentThemePreferences(values);
@@ -1268,6 +1470,124 @@ document.getElementById('locale').addEventListener('change', async event => {
 });
 const cacheStatsButton = document.getElementById('cache-stats-button');
 const clearCacheButton = document.getElementById('clear-cache');
+const recoveryDialog = document.getElementById('session-recovery-dialog');
+const recoveryStatus = document.getElementById('session-recovery-status');
+const recoveryButton = document.getElementById('session-recovery-open');
+function renderRecoveryRows(missing) {
+  missingSessionFiles = missing;
+  recoveryButton.hidden = !missing.length;
+  const summary = missing.length ? [ui('文档未恢复：{0}', missing.slice(0,4).map(item => item.filename).join('、'))] : [];
+  document.getElementById('session-status').textContent = [...sessionWarnings, ...summary].join('\n');
+  document.getElementById('session-recovery-rows').replaceChildren(...missing.map((item, index) => {
+    const row = document.createElement('li');
+    const detail = document.createElement('div');
+    const title = document.createElement('strong'); title.textContent = item.filename;
+    const source = document.createElement('p'); source.textContent = item.source;
+    detail.append(title, source);
+    if (item.reason) { const reason = document.createElement('p'); reason.textContent = item.reason; detail.append(reason); }
+    if (item.hasDraft) {
+      const draft = document.createElement('p'); bindUi(draft, '已恢复编辑稿，重新定位时保留草稿标签。'); detail.append(draft);
+    }
+    const actions = document.createElement('div'); actions.className = 'review-actions';
+    for (const [operation, label] of [['locate','重新定位…'], ['remove','移出列表']]) {
+      const button = document.createElement('button'); button.className = 'shell-secondary'; bindUi(button, label);
+      bindUiAttribute(button, 'aria-label', operation === 'locate' ? '重新定位 {0}' : '将 {0} 移出待恢复列表', item.filename);
+      button.onclick = async () => {
+        if (opening) return;
+        const buttons = [...recoveryDialog.querySelectorAll('.review-actions button')];
+        buttons.forEach(button => { button.disabled = true; });
+        recoveryStatus.textContent = '';
+        let result;
+        try {
+          if (operation === 'locate') {
+            await navigate(async () => {
+              try { result = await window.desktop.relocateSessionFile(operation, item.id); }
+              catch (error) { bindUi(recoveryStatus, '操作失败：{0}', error.message); }
+              return result?.selected;
+            });
+          } else result = await window.desktop.relocateSessionFile(operation, item.id);
+          if (result) {
+            renderRecoveryRows(result.missing);
+            bindUi(recoveryStatus, operation === 'locate' ? '已重新定位 {0}。' : '已移出 {0}。', item.filename);
+            const actions = recoveryDialog.querySelectorAll('.review-actions');
+            (actions[Math.min(index, actions.length - 1)]?.querySelector('button') || recoveryDialog.querySelector('[data-shell-close]')).focus();
+          }
+        } catch (error) { bindUi(recoveryStatus, '操作失败：{0}', error.message); }
+        finally {
+          buttons.forEach(button => { button.disabled = false; });
+          if (!result && recoveryDialog.open && button.isConnected) button.focus();
+        }
+      };
+      actions.append(button);
+    }
+    row.append(detail, actions);
+    return row;
+  }));
+}
+recoveryButton.onclick = () => {
+  if (!missingSessionFiles.length) return;
+  recoveryStatus.textContent = '';
+  window.desktopShell.dialog(recoveryDialog.id);
+};
+
+const backupStatus = document.getElementById('profile-backup-status');
+const backupDialog = document.getElementById('profile-restore-dialog');
+const backupConfirm = document.getElementById('profile-restore-confirm');
+let backupReview;
+let backupBusy = false;
+const backupButtons = ['profile-backup-save','profile-backup-open','profile-backup-location','profile-restore-confirm'].map(id => document.getElementById(id));
+function syncBackupButtons() {
+  const disabled = opening || booting || backupBusy || exporting;
+  backupButtons.forEach(button => { button.disabled = disabled; });
+}
+async function backupAction(operation) {
+  if (opening || backupBusy || exporting) return;
+  backupBusy = true;
+  const cancel = backupDialog.querySelector('[data-shell-close]');
+  if (operation === 'restore') cancel.disabled = true;
+  const output = operation === 'restore' ? document.getElementById('profile-restore-status') : backupStatus;
+  output.textContent = '';
+  syncBackupButtons();
+  try {
+    if (operation !== 'show-location') await flushEditor();
+    if (operation === 'save' || operation === 'restore') {
+      await window.desktopViewer.saveReadingState();
+    }
+    const result = await window.desktop.profileBackup(operation, backupReview?.token);
+    if (!result) return;
+    if (operation === 'review') {
+      backupReview = result;
+      document.getElementById('profile-restore-file').textContent = result.name;
+      const details = document.getElementById('profile-restore-details');
+      const date = new Intl.DateTimeFormat(document.documentElement.lang, { dateStyle:'medium', timeStyle:'short' }).format(new Date(result.createdAt));
+      details.replaceChildren(...[['备份时间',date], ['会话文档',result.documents], ['工作区',result.workspaces],
+        ['阅读记录',result.reading], ['草稿',result.drafts], ['含批注的文档',result.annotations]].flatMap(([label, value]) => {
+        const term = document.createElement('dt'); bindUi(term,label);
+        const content = document.createElement('dd'); content.textContent = value;
+        return [term,content];
+      }));
+      document.getElementById('profile-restore-status').textContent = '';
+      window.desktopShell.dialog(backupDialog.id);
+    } else if (operation === 'save') bindUi(output, '备份已保存：{0}', result.name);
+    else bindUi(output, '正在重启以恢复备份…');
+  } catch (error) { bindUi(output, '操作失败：{0}', error.message); }
+  finally {
+    backupBusy = false;
+    cancel.disabled = false;
+    syncBackupButtons();
+  }
+}
+document.getElementById('profile-backup-save').onclick = () => void backupAction('save');
+document.getElementById('profile-backup-open').onclick = () => void backupAction('review');
+document.getElementById('profile-backup-location').onclick = () => void backupAction('show-location');
+backupConfirm.onclick = () => void backupAction('restore');
+backupDialog.addEventListener('cancel', event => { if (backupBusy) event.preventDefault(); });
+backupDialog.addEventListener('close', () => {
+  if (backupDialog.open) return;
+  const token = backupReview?.token;
+  backupReview = undefined;
+  if (token) void window.desktop.profileBackup('cancel', token).catch(console.error);
+});
 async function updateCacheInfo(clear = false) {
   const cache = globalThis.platform.cache;
   const cacheStatus = document.getElementById('cache-status');
@@ -1285,7 +1605,16 @@ async function updateCacheInfo(clear = false) {
   }
 }
 cacheStatsButton.addEventListener('click', () => { void updateCacheInfo(); });
-clearCacheButton.addEventListener('click', () => { void updateCacheInfo(true); });
+function confirmMaintenance(title, note, run) {
+  const dialog = document.getElementById('maintenance-dialog');
+  const confirm = document.getElementById('maintenance-confirm');
+  bindUi(document.getElementById('maintenance-title'), title);
+  bindUi(document.getElementById('maintenance-body'), note);
+  bindUi(confirm, title);
+  confirm.onclick = () => { dialog.close(); run(); };
+  dialog.showModal();
+}
+clearCacheButton.onclick = () => confirmMaintenance('清理缓存', '将删除本机渲染缓存。文档、批注和草稿都会保留，下一次打开时会重新生成缓存。', () => { void updateCacheInfo(true); });
 void window.desktopViewer.init().then(async () => {
   const select = document.getElementById('locale');
   for (const item of window.desktopViewer.locales()) {
@@ -1300,33 +1629,52 @@ void window.desktopViewer.init().then(async () => {
   updateTabs(session.tabs, session.selected?.documentId || null);
   opening = false;
   if (session.selected) await navigate(async () => session.selected);
-  document.getElementById('session-status').textContent = session.warnings.join('\n');
+  sessionWarnings = session.warnings;
+  renderRecoveryRows(session.missing);
   await refreshRecent();
 }).catch(error => { bindUi(status, "初始化失败：{0}", error.message); }).finally(() => {
   booting = false; opening = false; controls(); void refreshChangedFile();
   void drainExternalOpens();
 });
-async function exportDocument(format, assets, pdf) {
+async function exportDocument(format, assets, options) {
     const isAssets = format === 'assets';
     const selected = isAssets ? editState : request;
     if (exporting || opening || themeSelection || themeUpdating || mermaidPanel || mermaidUpdating || !selected || (isAssets ? !assetsCurrent() : selected.readOnly && !selected.diagramType && !(selected.slidev && format === 'pdf' && window.desktopViewer.slideStatus()?.issues === 0))) return;
     exporting = true; controls();
     const label = isAssets ? ui('文档资产') : format.toUpperCase();
-    lastTask = { filename:uiFilename(selected), format:label, state:'running', message:ui("正在准备 {0}…", label) };
+    lastTask = { documentId:selected.documentId, documentVersion:selected.documentVersion, kind:format, filename:uiFilename(selected), format:label, state:'running', message:ui("正在准备 {0}…", label) };
     bindUi(status, "正在准备 {0}…", label);
+    controls();
     try {
       exportPromise = window.desktop.exportDocument({ format, assets, documentId: selected.documentId, documentVersion: selected.documentVersion,
-        themeId: window.desktopViewer.documentTheme()?.theme.id, ...pdf });
+        themeId: window.desktopViewer.documentTheme()?.theme.id, ...options });
       const result = await exportPromise;
+      if (result?.issues?.length) {
+        lastTask.issues = result.issues;
+        lastTask.state = 'failed';
+        bindUi(status, '操作失败：{0}', result.issues[0].message);
+        return result;
+      }
+      if (isAssets && result?.failed?.length) lastTask.issues = result.failed.map(item => ({ line:item.line, label:item.alt || item.type, message:item.error }));
       if (result?.canceled) bindUi(status, '已取消导出');
       else if (isAssets && result.count) bindUi(status, '已保存 {0} 项资产：{1}（{2} 项不可用）', result.count, result.path, result.failed.length);
       else if (isAssets) bindUi(status, '没有可写出的资产（{0} 项不可用）', result.failed.length);
       else bindUi(status, '已保存：{0}（{1} 字节，来源：{2}）', result.path, result.bytes, uiFilename(selected));
+      if (!result?.canceled && (!isAssets || result.count)) {
+        lastTask.path = result.path;
+        lastTask.summary = isAssets
+          ? ui('已保存 {0} 项资产，{1} 项不可用。', result.count, result.failed.length)
+          : ui('文件大小 · {0} 字节', result.bytes.toLocaleString());
+      }
       lastTask.state = result?.canceled ? 'canceled' : isAssets && !result.count ? 'failed' : 'complete';
       return result;
-    } catch (error) { lastTask.state = 'failed'; bindUi(status, "操作失败：{0}", error.message || error); }
+    } catch (error) {
+      lastTask.state = 'failed';
+      const reason = String(error.message || error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
+      bindUi(status, "操作失败：{0}", reason);
+    }
     finally {
-      lastTask.message = status.textContent;
+      lastTask.message = lastTask.summary ?? (lastTask.state === 'canceled' ? '' : status.textContent);
       exportPromise = null;
       exporting = false;
       controls();
@@ -1363,14 +1711,28 @@ function renderAssetRows() {
     label.append(name, detail);
     if (item.error) { const message = document.createElement('span'); message.className = 'asset-error'; message.textContent = item.error; label.append(message); }
     row.append(check, label);
+    const actions = document.createElement('div'); actions.className = 'asset-row-actions';
     if (!item.error) {
       const select = document.createElement('select');
       bindUiAttribute(select, 'aria-label', '资产 {0} 的导出格式', item.index);
       for (const format of item.formats) {
         const option = document.createElement('option'); option.value = format; option.textContent = format === 'original' ? ui('原格式') : format === 'drawio' ? 'DrawIO' : format.toUpperCase(); select.append(option);
       }
-      select.value = item.format; select.onchange = () => { item.format = select.value; }; row.append(select);
+      select.value = item.format; select.onchange = () => { item.format = select.value; }; actions.append(select);
     }
+    if (Number.isInteger(item.line) && item.line > 0 && !assetView?.readOnly) {
+      const locate = document.createElement('button'); locate.type = 'button'; locate.className = 'shell-secondary';
+      bindUi(locate, '定位源码');
+      bindUiAttribute(locate, 'aria-label', '定位资产 {0} 的源码第 {1} 行', item.index, item.line);
+      locate.onclick = () => {
+        if (assetView !== editState || !assetsCurrent()) return;
+        assetField('dialog').close();
+        window.desktopShell.mode('source');
+        editor.revealLine(item.line, true);
+      };
+      actions.append(locate);
+    }
+    row.append(actions);
     return row;
   }));
   assetControls();
@@ -1413,6 +1775,13 @@ assetField('save').onclick = async () => {
   }
 };
 window.desktopApp = {
+  savedSetting:key => settingsDefinition?.values[key],
+  isCurrentSaveError: message => !saveNotice.hidden && failedSave?.reason && message.endsWith(failedSave.reason),
+  cancelThemeSelection,
+  revealSourceLine: line => editor.revealLine(line, true),
+  openResourceIssues,
+  locateTaskIssue: task => jumpToIssue(task, task.issues?.find(canLocateIssue)),
+  canLocateTaskIssue: task => issueVersionMatches(task) && task.issues?.some(canLocateIssue),
   closeTabs,
   revealWorkspaceFile,
   state:() => ({ document:editState, tabs:tabItems, busy:opening || booting, dirty:editorDirty(), exporting, task:lastTask,
@@ -1426,6 +1795,9 @@ window.desktopApp = {
     if(typeof preferences.scrollSync==='boolean')scrollSync=preferences.scrollSync;
   },
   activate:activateTab,
+  openSearchResult:(workspaceId,item) => navigate(async () => ({
+    ...await window.desktop.openWorkspaceFile({ workspaceId, entryId:item.entryId }), jumpLine:item.line,
+  })),
   openRecent:id => navigate(() => window.desktop.openRecent(id)),
   openDocumentThemes,
   openMermaidAppearance,

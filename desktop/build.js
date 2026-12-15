@@ -28,6 +28,7 @@ if (missing.length) {
 const { build } = await import('esbuild');
 const output = path.join(root, 'dist/desktop/app');
 await fs.mkdir(path.join(output, 'assets'), { recursive: true });
+await fs.copyFile(path.join(root, 'icons/icon128.png'), path.join(output, 'assets/documd.png'));
 const iconSets = Object.fromEntries(Object.entries({ fas: 'fa-solid', far: 'fa-regular', fab: 'fa-brands' }).map(([prefix, name]) => {
   const { icons, aliases, width, height, info } = rootRequire(`@iconify/json/json/${name}.json`);
   return [prefix, { prefix, icons, aliases, width, height, info }];
@@ -75,7 +76,7 @@ await build({ entryPoints: [path.join(root, 'src/ui/styles.css')], outfile: path
 await fs.cp(path.join(root, 'src/themes'), path.join(output, 'assets/themes'), { recursive: true });
 await fs.cp(path.join(root, 'src/_locales'), path.join(output, 'assets/_locales'), { recursive: true });
 await fs.cp(path.join(root, 'node_modules/@markdown-viewer/drawio2svg/resources/stencils'), path.join(output, 'assets/stencils'), { recursive: true });
-for (const name of ['main.cjs', 'preload.cjs', 'export-preload.cjs', 'window-worker.cjs', 'resource-policy.cjs', 'state-store.cjs', 'disk-cache.cjs', 'app-services.cjs', 'workspaces.cjs', 'navigation-history.cjs', 'workspace-search.cjs', 'document-files.cjs', 'document-monitor.cjs', 'profile-migration.cjs', 'renderer.js', 'shell.js', 'index.html', 'render-host.html', 'export.html', 'desktop.css', 'pdf-options.cjs']) {
+for (const name of ['main.cjs', 'preload.cjs', 'export-preload.cjs', 'window-worker.cjs', 'resource-policy.cjs', 'state-store.cjs', 'disk-cache.cjs', 'app-services.cjs', 'workspaces.cjs', 'navigation-history.cjs', 'workspace-search.cjs', 'document-files.cjs', 'document-monitor.cjs', 'profile-migration.cjs', 'profile-backup.cjs', 'renderer.js', 'shell.js', 'index.html', 'render-host.html', 'export.html', 'desktop.css', 'pdf-options.cjs']) {
   await fs.copyFile(path.join(here, 'src', name), path.join(output, name));
 }
 const pdfJs = path.dirname(desktopRequire.resolve('pdfjs-dist/package.json'));

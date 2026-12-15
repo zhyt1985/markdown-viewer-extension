@@ -35,10 +35,10 @@
     <div class="tab-content">
       <!-- History tab (merged with overview) -->
       <div class="tab-panel active" id="history">
-        <!-- Open Project button -->
-        <button class="btn btn-project" id="open-project-btn">
-          <span class="btn-icon" aria-hidden="true">↗</span> <span data-i18n="workspace_open">Open Workspace</span>
-        </button>
+        <div class="open-actions">
+          <button class="btn" id="open-file-btn" data-i18n="open_file">Open File</button>
+          <button class="btn btn-project" id="open-project-btn" data-i18n="workspace_choose_directory">Choose Directory</button>
+        </div>
 
         <!-- File access warning (only shown when permission is disabled) -->
         <div id="file-access-warning" class="warning-box" style="display: none;">
@@ -69,12 +69,12 @@
       </div>
       <template id="history-item-template">
         <div class="cache-item history-item" data-cache-item="dynamic">
-          <div class="history-item-main">
+          <button type="button" class="history-item-main">
             <div class="cache-item-key history-item-url"></div>
             <div class="cache-item-info">
               <span class="history-item-title"></span>
             </div>
-          </div>
+          </button>
           <button type="button" class="history-item-remove" aria-label="Remove from list">×</button>
           <div class="cache-item-meta history-item-accessed"></div>
         </div>
@@ -181,6 +181,11 @@
 
       <!-- Settings tab -->
       <div class="tab-panel" id="settings">
+        <section id="file-access-status" class="info-section" hidden>
+          <h3></h3>
+          <p class="settings-note"></p>
+          <a></a>
+        </section>
         <div class="info-section">
           <h3 data-i18n="settings_auto_refresh_title">Auto Refresh</h3>
           <div style="margin: 10px 0;">
@@ -287,16 +292,16 @@
     </div>
 
     <!-- Modal Dialog -->
-    <div id="confirm-modal" class="modal-overlay" style="display: none;">
+    <dialog id="confirm-modal" aria-labelledby="modal-title" aria-describedby="modal-message">
       <div class="modal-content">
         <h3 class="modal-title" id="modal-title">Confirm</h3>
         <p class="modal-message" id="modal-message">Are you sure?</p>
         <div class="modal-actions">
-          <button class="btn" id="modal-cancel">Cancel</button>
+          <button class="btn" id="modal-cancel" autofocus data-i18n="cancel">Cancel</button>
           <button class="btn danger" id="modal-confirm">Confirm</button>
         </div>
       </div>
-    </div>
+    </dialog>
 
     <script src="popup.js"></script>
 </body>

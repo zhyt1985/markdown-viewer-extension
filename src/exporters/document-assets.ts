@@ -1,4 +1,5 @@
 import type { RenderDiagnostic } from '../core/render-diagnostics';
+import { sourceLineOf } from '../core/resource-issues';
 import { getDiagramExport } from '../ui/diagram-export-registry';
 
 export interface DocumentAsset {
@@ -11,11 +12,6 @@ export interface DocumentAsset {
   width: number | null;
   height: number | null;
   error?: string;
-}
-
-function sourceLineOf(element: HTMLElement): number | null {
-  const line = Number(element.dataset.sourceLine);
-  return Number.isFinite(line) && line > 0 ? line : null;
 }
 
 export function documentAssets(content: HTMLElement, diagnostics: RenderDiagnostic[], kinds = new Set(['image', 'diagram'])) {
@@ -31,9 +27,7 @@ export function documentAssets(content: HTMLElement, diagnostics: RenderDiagnost
     if (!kinds.has(kind)) continue;
     const image = plainImage ? node : node.querySelector('img');
     const blockId = diagram ? node.id || node.dataset.blockId || null : null;
-    let line = sourceLineOf(node);
-    // Plain image lines are relative to their independently parsed block.
-    if (!diagram && line !== null) line += Number(node.closest('[data-line]')?.getAttribute('data-line')) || 0;
+    const line = sourceLineOf(node, !diagram);
     const hash = node.dataset.sourceHash || image?.dataset.sourceHash;
     const meta: DocumentAsset = {
       index: assets.length + 1, kind, type: diagram ? node.dataset.pluginType || image?.dataset.pluginType || 'diagram' : 'image',

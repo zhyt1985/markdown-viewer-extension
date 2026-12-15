@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { unzipSync, strFromU8 } from 'fflate';
-import { launchDesktop, openFile, openSettings, closeDialogs, exportFile } from './ui-helpers.js';
+import { showFiles, launchDesktop, openFile, openSettings, closeDialogs, exportFile } from './ui-helpers.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const require = createRequire(new URL('../package.json', import.meta.url));
@@ -49,18 +49,47 @@ test('shared desktop settings persist, render registered themes and bind exports
       await page.check('#setting-swapPanelSide');
       await apply();
       await closeDialogs(page);
+      assert.equal(await page.isVisible('#navigation-sheet'), false);
+      await showFiles(page);
       const geometry = await page.evaluate(() => ({
         side: document.getElementById('desktop-app').dataset.sidebarSide,
         width: document.getElementById('sidebar').getBoundingClientRect().width,
         sidebar: document.getElementById('sidebar').getBoundingClientRect().left,
-        document: document.getElementById('document-shell').getBoundingClientRect().right,
+        document: document.getElementById('document-shell').getBoundingClientRect().width,
+        viewport: innerWidth,
       }));
       assert.equal(geometry.side, 'right');
       assert.equal(geometry.width, 320);
-      assert.ok(geometry.sidebar >= geometry.document);
+      assert.ok(geometry.sidebar > geometry.viewport / 2);
+      assert.equal(geometry.document, geometry.viewport);
+      await openSettings(page);
+      await page.uncheck('#source-line-numbers');
+      await page.fill('#source-font-size', '18');
+      await page.locator('#source-font-size').press('Tab');
+      await page.waitForFunction(() => document.getElementById('desktop-app').style.getPropertyValue('--shell-source-size') === '18px');
+      await page.selectOption('#default-export-format', 'png');
+      await page.selectOption('#default-pdf-paper', 'A5');
+      await page.selectOption('#default-pdf-orientation', 'landscape');
+      await page.fill('#default-pdf-margin', '18');
+      await page.selectOption('#default-png-scale', '2');
+      await page.click('#export-preferences-save');
+      await page.waitForFunction(() => document.getElementById('export-preferences-status').textContent === '导出默认值已保存。');
+      assert.equal(await page.evaluate(() => window.desktop.preferences('set', { exportDefaults: { format:'png', paper:'A5', orientation:'landscape', margin:36, pngScale:2 } }).then(() => false, () => true)), true);
+      await closeDialogs(page);
       await app.close();
       await launch();
+      await openSettings(page);
+      assert.equal(await page.locator('#default-export-format').inputValue(), 'png');
+      assert.equal(await page.locator('#source-font-size').inputValue(), '18');
+      assert.equal(await page.locator('#source-line-numbers').isChecked(), false);
+      await closeDialogs(page);
+      assert.equal(await page.locator('#pdf-paper').inputValue(), 'A5');
+      assert.equal(await page.locator('#pdf-orientation').inputValue(), 'landscape');
+      assert.equal(await page.locator('#pdf-margin').inputValue(), '18');
+      assert.equal(await page.locator('#png-scale').inputValue(), '2');
       assert.equal(await page.locator('#desktop-app').getAttribute('data-sidebar-side'), 'right');
+      assert.equal(await page.isVisible('#navigation-sheet'), false);
+      await showFiles(page);
       assert.equal(await page.locator('#sidebar').evaluate(node => node.getBoundingClientRect().width), 320);
     });
     await app.evaluate(({ dialog }, source) => {
@@ -69,6 +98,13 @@ test('shared desktop settings persist, render registered themes and bind exports
     await openFile(page);
     await page.waitForFunction(() => document.querySelector('#markdown-content h1')?.textContent === '设置验证'
       && !document.getElementById('open').disabled);
+    await page.click('#export-open');
+    assert.equal(await page.locator('#png').getAttribute('aria-pressed'), 'true');
+    await closeDialogs(page);
+    await page.click('[data-shell-mode="source"]');
+    assert.equal(await page.locator('#editor-host .cm-editor').evaluate(editor => getComputedStyle(editor).fontSize), '18px');
+    assert.equal(await page.locator('#editor-host .cm-lineNumbers').isVisible(), false);
+    await page.click('[data-shell-mode="reading"]');
 
     await t.test('every bundled theme renders through the settings UI without changing application appearance', async () => {
       const shell = await page.locator('#app-header').evaluate(node => getComputedStyle(node).backgroundColor);

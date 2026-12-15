@@ -52,7 +52,7 @@ test('CodeMirror history, replacement and durable drafts work through real proce
       const bounds=await page.locator('.cm-search').evaluate(panel=>({width:panel.clientWidth,scroll:panel.scrollWidth}));
       assert.ok(bounds.scroll<=bounds.width+2,'search controls fit the source pane at minimum window width');
       const palette=await page.locator('.cm-search button[name="next"]').evaluate(button=>({text:getComputedStyle(button).color,background:getComputedStyle(button).backgroundColor}));
-      assert.equal(palette.text,'rgb(229, 233, 242)');assert.equal(palette.background,'rgb(34, 38, 48)');
+      assert.equal(palette.text,'rgb(236, 244, 252)');assert.equal(palette.background,'rgb(23, 34, 48)');
       await page.click('.cm-search button[name="close"]');
     });
     await t.test('an abrupt app exit restores all drafts and detects disk conflicts',async()=>{

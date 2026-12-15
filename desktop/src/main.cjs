@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, nativeTheme, protocol, session } = require('electron');
+const { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, nativeTheme, protocol, session, shell } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID, createHash } = require('node:crypto');
@@ -17,13 +17,22 @@ const { embedVegaData } = require('./vega-data.cjs');
 const {ENCODINGS,validEncoding,validateText}=require('./text-codecs.cjs');
 const { createDocumentMonitor } = require('./document-monitor.cjs');
 const { migrateProfile } = require('./profile-migration.cjs');
-const { createDraftStore } = require('./draft-store.cjs');
+const { createProfileBackup } = require('./profile-backup.cjs');
+const { createDraftStore, idFor } = require('./draft-store.cjs');
 const { createAnnotationStore, readAnnotationText, writeAnnotationText } = require('./annotation-store.cjs');
 const { ANNOTATION_DEFAULTS, validAnnotationPreferences, formatExportText, serializeAnnotations } = require('./annotation-data.cjs');
 const { desktopText, desktopFilename, resolveDesktopLocale } = require('./desktop-locale.cjs');
 const { launchPaths, localPath, createOpenInbox } = require('./open-inbox.cjs');
 const { resolveLink, findSummary } = require('./local-navigation.cjs');
 const { pdfOptions } = require('./pdf-options.cjs');
+const EXPORT_DEFAULTS = Object.freeze({ format: 'pdf', paper: 'A4', orientation: 'portrait', margin: 12, pngScale: 1 });
+const validSourceFontSize = value => Number.isInteger(value) && value >= 11 && value <= 24;
+function validExportDefaults(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 5
+    || !['pdf', 'docx', 'html', 'png'].includes(value.format) || ![1, 2].includes(value.pngScale)) return false;
+  try { pdfOptions({ paper: value.paper, orientation: value.orientation, margin: value.margin }); return true; }
+  catch { return false; }
+}
 const manifest = require('./app-manifest.json');
 const readingFontDefaults = require('./reading-font-defaults.json');
 const { documentThemeCandidates, documentThemeScheme, readDocumentThemePreferences } = require('./document-theme.cjs');
@@ -104,13 +113,24 @@ let searchJob;
 let monitor;
 let drafts;
 const restoreWarnings = [];
+const pendingDocuments = new Map();
+
+function markForRelocation(item, error) {
+  const reason = error?.code === 'ENOENT' ? ui('找不到原文件。') : error?.message || '';
+  pendingDocuments.set(idFor(item.source), { item, reason });
+}
+function relocationRows() {
+  return [...pendingDocuments].map(([id, {item, reason}]) => ({ id, source:item.source,
+    filename:path.basename(item.source), reason, hasDraft:Boolean(documents.get(id)?.dirty) }));
+}
 
 function sessionSnapshot() {
   return { workspaces: workspaces.all().map(item => item.root),
-    documents: [...documents.values()].filter(item=>!item.untitled).map(item => ({ source: item.source, resourceRoot: item.resourceRoot,
+    documents: [...documents.values()].filter(item=>!item.untitled && !item.draftOnly).map(item => ({ source: item.source, resourceRoot: item.resourceRoot,
       workspaceRoot: item.workspaceId ? item.resourceRoot : null,
       ...(item.format?.encoding||item.encoding?{encoding:item.format?.encoding||item.encoding}:{}) })), activeSource: current?.source || null,
-    untitledIds:[...documents.values()].filter(item=>item.untitled).map(item=>item.documentId),activeDocumentId:current?.documentId||null };
+    untitledIds:[...documents.values()].filter(item=>item.untitled).map(item=>item.documentId),activeDocumentId:current?.documentId||null,
+    pendingDocuments:[...pendingDocuments.values()].map(({item}) => item) };
 }
 async function saveSession(result) {
   try { await navigation.save(sessionSnapshot()); }
@@ -231,18 +251,18 @@ function createHiddenWindow(url, preload, offscreen = false) {
   return worker;
 }
 
-async function captureDocumentPng(worker, bounds) {
+async function captureDocumentPng(worker, bounds, scale) {
   const { width, height } = bounds || {};
   if (width !== PNG_WIDTH || !Number.isSafeInteger(height) || height < 1) throw Error('Invalid PNG capture size');
-  if (height > PNG_HEIGHT_LIMIT) throw Error(ui('整页 PNG 高度为 {0} 像素，超过 {1} 像素上限。请改用 PDF 或拆分文档。', height, PNG_HEIGHT_LIMIT));
+  if (height * scale > PNG_HEIGHT_LIMIT) throw Error(ui('整页 PNG 高度为 {0} 像素，超过 {1} 像素上限。请改用 PDF 或拆分文档。', height * scale, PNG_HEIGHT_LIMIT));
   // Capture the full compositor surface without resizing the native window.
   const { data } = await worker.webContents.debugger.sendCommand('Page.captureScreenshot', {
     format: 'png', fromSurface: true, captureBeyondViewport: true,
-    clip: { x: 0, y: 0, width, height, scale: 1 },
+    clip: { x: 0, y: 0, width, height, scale },
   });
   const bytes = Buffer.from(data, 'base64');
   if (bytes.length < 33 || bytes.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a'
-      || bytes.readUInt32BE(16) !== width || bytes.readUInt32BE(20) !== height) throw Error('PNG capture did not produce the full document');
+      || bytes.readUInt32BE(16) !== width * scale || bytes.readUInt32BE(20) !== height * scale) throw Error('PNG capture did not produce the full document');
   return bytes;
 }
 
@@ -366,6 +386,16 @@ function cancelExport() {
 if(ownsInstance)app.whenReady().then(async () => {
   const systemLocale = app.commandLine.getSwitchValue('lang') || app.getLocale();
   desktopLocale = resolveDesktopLocale('auto', systemLocale);
+  await fs.mkdir(app.getPath('userData'), { recursive:true });
+  const profileRoot = await fs.realpath(app.getPath('userData'));
+  const profileBackup = createProfileBackup(profileRoot);
+  let backupApplied;
+  try { backupApplied = await profileBackup.applyPending(); }
+  catch (error) {
+    dialog.showErrorBox(ui('备份恢复未完成'), ui('应用数据尚未恢复完整。修复数据目录后可重启重试。{0}', error.message));
+    app.exit(1);
+    return;
+  }
   if (!explicitProfile) {
     const migrated = await migrateProfile(app.getPath('userData'), ['documd-desktop-prototype', 'docu.md Desktop Prototype'].map(name => path.join(app.getPath('appData'), name)));
     if (migrated.status === 'warning') restoreWarnings.push(migrated.message);
@@ -376,6 +406,7 @@ if(ownsInstance)app.whenReady().then(async () => {
     const stored = await stateStore.get(['markdownViewerSettings']);
     desktopLocale = resolveDesktopLocale(stored.markdownViewerSettings?.preferredLocale, systemLocale);
   } catch { /* Normal settings initialization reports an unreadable profile. */ }
+  if (backupApplied) restoreWarnings.push(ui('已恢复备份中的应用数据。'));
   drafts = createDraftStore(path.join(app.getPath('userData'), 'drafts'));
   const annotations = createAnnotationStore(path.join(app.getPath('userData'), 'annotations'));
   navigation = createNavigationHistory(stateStore);
@@ -462,6 +493,7 @@ if(ownsInstance)app.whenReady().then(async () => {
 
   try {
     const saved = await navigation.load();
+    for (const item of saved.pendingDocuments || []) markForRelocation(item);
     const availableRoots = new Set();
     for (const root of saved.workspaces) {
       try { await within(root, root); await workspaces.add(root); availableRoots.add(root); }
@@ -469,15 +501,27 @@ if(ownsInstance)app.whenReady().then(async () => {
     }
     for (const item of saved.documents) {
       try {
-        if (item.workspaceRoot && !availableRoots.has(item.workspaceRoot)) throw Error('Workspace unavailable');
+        if (item.workspaceRoot && !availableRoots.has(item.workspaceRoot)) throw Error(ui('原工作区无法访问。'));
         const document = await prepareDocument(item.source, {...await restoreScope(item),encoding:item.encoding});
+        await fs.access(document.source, require('node:fs').constants.R_OK);
+        pendingDocuments.delete(document.documentId);
         documents.set(document.documentId, document); documentIds.add(document.documentId); sourcePaths.add(document.source.toLowerCase());
-      } catch (error) { restoreWarnings.push(ui("文档未恢复：{0}（{1}）", item.source, error.message)); }
+      } catch (error) { markForRelocation(item, error); }
     }
     await restoreDrafts();
     const active = documents.get(saved.activeDocumentId)||[...documents.values()].find(item => item.source && item.source === saved.activeSource) || [...documents.values()].at(-1);
     if (active) {
-      try { await activateDocument(active, false); } catch (error) { restoreWarnings.push(ui("活动文档未加载：{0}", error.message)); }
+      const candidates = [active, ...[...documents.values()].reverse().filter(item => item !== active)];
+      for (const candidate of candidates) {
+        try { await activateDocument(candidate, false); break; }
+        catch (error) {
+          if (candidate.source && !candidate.dirty) {
+            const item = saved.documents.find(item => item.source === candidate.source);
+            if (item) markForRelocation(item, error);
+            closeDocument(candidate.documentId);
+          } else restoreWarnings.push(ui('活动文档未加载：{0}', error.message));
+        }
+      }
     }
   } catch (error) {
     restoreWarnings.push(ui("会话未恢复：{0}", error.message));
@@ -508,7 +552,8 @@ if(ownsInstance)app.whenReady().then(async () => {
             restoreWarnings.push(ui("为优先恢复草稿，已保存标签未恢复：{0}", clean.source||clean.title));
           }
           // A missing source or root never prevents recovery of the stored text.
-          documents.set(record.documentId, { ...record, untitled, encodingWarning,directory: untitled?null:path.dirname(record.source), workspaceId,
+          const draftOnly = !untitled && !documents.has(record.documentId) && !pendingDocuments.has(record.documentId);
+          documents.set(record.documentId, { ...record, untitled, draftOnly, encodingWarning,directory: untitled?null:path.dirname(record.source), workspaceId,
             dirty: untitled?Boolean(record.markdown.length):true, external: untitled?false:!disk || disk.diskVersion !== record.diskVersion, revision: 1,
             recovered: true, draftSavedAt: record.updatedAt,
             documentVersion: createHash('sha256').update(record.markdown).digest('hex') });
@@ -520,7 +565,90 @@ if(ownsInstance)app.whenReady().then(async () => {
   ipcMain.handle('desktop:session', event => {
     assertSender(event);
     return { workspaces: workspaces.all().map(({ id, name }) => ({ id, name })), tabs: tabs(),
-      selected: current ? { ...descriptor(current), tabs: tabs() } : null, warnings: restoreWarnings };
+      selected: current ? { ...descriptor(current), tabs: tabs() } : null, warnings: restoreWarnings, missing: relocationRows() };
+  });
+  ipcMain.handle('desktop:session-relocate', (event, operation, id) => exclusive(event, async () => {
+    const entry = pendingDocuments.get(id);
+    if (!entry || !['locate', 'remove'].includes(operation)) throw Error('Session item is unavailable');
+    if (operation === 'remove') {
+      pendingDocuments.delete(id);
+      if (documents.get(id)?.dirty) documents.get(id).draftOnly = true;
+      return { missing: relocationRows() };
+    }
+    const result = await dialog.showOpenDialog(window, { title:ui('重新定位文件'), defaultPath:entry.item.source, properties:['openFile'] });
+    if (result.canceled || !result.filePaths[0]) return null;
+    const file = await fs.realpath(result.filePaths[0]);
+    const workspace = workspaces.all().find(item => contains(item.root, file));
+    const document = await prepareDocument(file, { encoding:entry.item.encoding,
+      ...(workspace ? { resourceRoot:workspace.root, workspaceId:workspace.id } : {}) });
+    if (documents.size >= 32 && !documents.has(document.documentId)) throw Error('At most 32 documents can be open');
+    const selected = await activateDocument(document);
+    if (id !== document.documentId) {
+      // Copy reading settings without deleting the prior identity or replacing settings at the destination.
+      try {
+        await stateStore.mutate(values => {
+          if (values[`reading:${id}`] && !values[`reading:${document.documentId}`]) values[`reading:${document.documentId}`] = values[`reading:${id}`];
+        });
+        await annotations.transfer(id, document.documentId, false);
+      } catch (error) { selected.persistenceWarning = ui('文件已打开，阅读状态或批注迁移失败：{0}', error.message); }
+    }
+    pendingDocuments.delete(id);
+    if (id !== document.documentId && documents.get(id)?.dirty) documents.get(id).draftOnly = true;
+    return { selected, missing: relocationRows() };
+  }));
+  let reviewedBackup;
+  ipcMain.handle('desktop:profile-backup', async (event, operation, token) => {
+    assertSender(event);
+    if (operation === 'show-location') {
+      const error = await shell.openPath(profileRoot);
+      if (error) throw Error(error);
+      return;
+    }
+    if (operation === 'cancel') {
+      if (reviewedBackup?.token === token) reviewedBackup = undefined;
+      return;
+    }
+    if (!['save', 'review', 'restore'].includes(operation) || opening || checkingClose || exportTask) throw Error('Another file operation is in progress');
+    const approved = operation === 'restore' && reviewedBackup?.token === token ? reviewedBackup : null;
+    if (operation === 'restore' && !approved) throw Error('Backup review expired');
+    let restarting = false;
+    opening = true;
+    try {
+      const filters = [{ name:ui('docu.md 应用备份'), extensions:['documd-backup'] }];
+      if (operation === 'review') {
+        reviewedBackup = undefined;
+        const result = await dialog.showOpenDialog(window, { title:ui('选择应用备份'), properties:['openFile'], filters });
+        if (result.canceled || !result.filePaths[0]) return null;
+        const source = result.filePaths[0];
+        const { bytes, summary } = await profileBackup.inspect(source);
+        reviewedBackup = { token:randomUUID(), bytes };
+        return { token:reviewedBackup.token, name:path.basename(source), ...summary };
+      }
+      let destination;
+      if (operation === 'save') {
+        const result = await dialog.showSaveDialog(window, { title:ui('创建应用备份'),
+          defaultPath:path.join(app.getPath('documents'), `documd-${new Date().toISOString().slice(0,10)}.documd-backup`), filters });
+        if (result.canceled || !result.filePath) return null;
+        destination = path.join(await fs.realpath(path.dirname(result.filePath)), path.basename(result.filePath));
+        if (!/\.documd-backup$/i.test(destination) || contains(profileRoot, destination)) throw Error(ui('请选择应用数据目录之外的 .documd-backup 文件。'));
+      }
+      for (const item of documents.values()) if (item.dirty) await drafts.put(item);
+      await drafts.flush();
+      await annotations.flush();
+      if (destination) {
+        await navigation.save(sessionSnapshot());
+        await profileBackup.save(destination);
+        return { name:path.basename(destination) };
+      }
+      // A damaged settings file should not prevent replacing it from a valid archive.
+      await navigation.save(sessionSnapshot()).catch(error => console.warn('Preserving the previous session bytes', error.message));
+      const previous = await profileBackup.stage(approved.bytes);
+      reviewedBackup = undefined;
+      app.relaunch();
+      restarting = true;
+      setTimeout(() => app.exit(0), 50);
+      return { previous };
+    } finally { if (!restarting) { opening = false; notifyOpens(); } }
   });
   ipcMain.handle('desktop:recent-list', event => { assertSender(event); return navigation.list(); });
   const openWorkspaceRoots = () => workspaces.all().map(workspace => workspace.root);
@@ -577,19 +705,24 @@ if(ownsInstance)app.whenReady().then(async () => {
     assertSender(event);
     if (operation === 'set') {
       if (!payload || typeof payload !== 'object' || Array.isArray(payload) || !Object.keys(payload).length
-        || Object.keys(payload).some(key => !['appearance','livePreview','scrollSync','readingFont','annotations'].includes(key))
+        || Object.keys(payload).some(key => !['appearance','livePreview','scrollSync','readingFont','annotations','exportDefaults','sourceFontSize','sourceLineNumbers'].includes(key))
         || (Object.hasOwn(payload,'appearance') && !['light','dark','system'].includes(payload.appearance))
-        || ['livePreview','scrollSync'].some(key => Object.hasOwn(payload,key) && typeof payload[key] !== 'boolean')
+        || ['livePreview','scrollSync','sourceLineNumbers'].some(key => Object.hasOwn(payload,key) && typeof payload[key] !== 'boolean')
+        || (Object.hasOwn(payload,'sourceFontSize') && !validSourceFontSize(payload.sourceFontSize))
         || (Object.hasOwn(payload,'readingFont')&&!validReadingFont(payload.readingFont))
-        || (Object.hasOwn(payload,'annotations')&&!validAnnotationPreferences(payload.annotations))) throw Error('Invalid shell preferences');
+        || (Object.hasOwn(payload,'annotations')&&!validAnnotationPreferences(payload.annotations))
+        || (Object.hasOwn(payload,'exportDefaults')&&!validExportDefaults(payload.exportDefaults))) throw Error('Invalid shell preferences');
       await stateStore.mutate(values => { values.desktopShellPreferences = { ...values.desktopShellPreferences, ...payload }; });
     } else if (operation !== 'get') throw Error('Invalid shell preference operation');
     const stored = (await stateStore.get(['desktopShellPreferences'])).desktopShellPreferences;
     return { appearance: ['light','dark','system'].includes(stored?.appearance) ? stored.appearance : 'light',
       livePreview: typeof stored?.livePreview === 'boolean' ? stored.livePreview : true,
       scrollSync: typeof stored?.scrollSync === 'boolean' ? stored.scrollSync : true,
+      sourceFontSize: validSourceFontSize(stored?.sourceFontSize) ? stored.sourceFontSize : 13,
+      sourceLineNumbers: stored?.sourceLineNumbers !== false,
       readingFont:validReadingFont(stored?.readingFont)?stored.readingFont:{...readingFontDefaults},readingFontDefaults:{...readingFontDefaults},
-      annotations: validAnnotationPreferences(stored?.annotations) ? { ...ANNOTATION_DEFAULTS, ...stored.annotations } : ANNOTATION_DEFAULTS };
+      annotations: validAnnotationPreferences(stored?.annotations) ? { ...ANNOTATION_DEFAULTS, ...stored.annotations } : ANNOTATION_DEFAULTS,
+      exportDefaults: validExportDefaults(stored?.exportDefaults) ? stored.exportDefaults : EXPORT_DEFAULTS };
   });
   ipcMain.handle('desktop:annotations', (event, operation, payload) => {
     assertSender(event);
@@ -1044,6 +1177,18 @@ if(ownsInstance)app.whenReady().then(async () => {
     diagramWorker.cancelOwner(window.webContents.id, 'Draft changed');
     return { ...descriptor(current), tabs: tabs() };
   }));
+  // A comparison only reads the current registered source. Never accept a path
+  // from the renderer, replace its draft, or acknowledge a changed disk version.
+  ipcMain.handle('desktop:compare-disk', async (event, id) => {
+    assertSender(event);
+    const selected = current;
+    if (!selected || selected.documentId !== id || selected.untitled || isReadOnly(selected)) {
+      throw Error('Document is not available for comparison');
+    }
+    const disk = await readDocument(selected.resourceRoot, selected.source, selected.format?.encoding || 'auto');
+    if (selected !== current) throw Error('Document changed');
+    return disk.markdown;
+  });
   ipcMain.handle('desktop:reload', (event, id) => exclusive(event, async () => {
     if (!documents.has(id)) throw Error('Document is not open');
     if(documents.get(id).untitled)throw Error(ui("未命名文档没有磁盘版本，请先保存"));
@@ -1158,6 +1303,20 @@ if(ownsInstance)app.whenReady().then(async () => {
     assertSender(event);
     if (searchJob?.id === id) searchJob.controller.abort();
   });
+  let lastExportLocation;
+  ipcMain.handle('desktop:reveal-last-export', async event => {
+    assertSender(event);
+    if (!lastExportLocation) return false;
+    const result = await fs.stat(lastExportLocation.path).catch(() => null);
+    if (!result) return false;
+    if (lastExportLocation.directory) {
+      if (!result.isDirectory()) return false;
+      return !(await shell.openPath(lastExportLocation.path));
+    }
+    if (!result.isFile()) return false;
+    shell.showItemInFolder(lastExportLocation.path);
+    return true;
+  });
   ipcMain.handle('desktop:export', async (event, payload) => {
     assertSender(event);
     if (!current || opening || exportTask) throw new Error('Open a document and finish the current operation first');
@@ -1167,6 +1326,8 @@ if(ownsInstance)app.whenReady().then(async () => {
     if (themeId !== undefined && !documentThemeScheme(themeId)) throw new Error('Unsupported document theme');
     if (current.slidev && format !== 'pdf') throw new Error('Slidev only supports static PDF export');
     if (documentId !== current.documentId || documentVersion !== current.documentVersion) throw new Error('Stale export request');
+    const scale = payload.pngScale ?? 1;
+    if ((payload.pngScale !== undefined && format !== 'png') || ![1,2].includes(scale)) throw Error('Invalid PNG resolution');
     const preview = previewRequest !== undefined;
     if ((preview || previewId !== undefined || payload.pdfOptions !== undefined) && format !== 'pdf') throw Error('PDF options require PDF export');
     if (preview && (typeof previewRequest !== 'string' || !/^[a-f0-9-]{36}$/.test(previewRequest) || previewId !== undefined)) throw Error('Invalid PDF preview request');
@@ -1239,6 +1400,7 @@ if(ownsInstance)app.whenReady().then(async () => {
         task.committing = true;
         clearTimeout(timer);
         await fs.rename(temporary, destination);
+        lastExportLocation = { path:destination, directory:false };
         return { path: destination, bytes: bytes.length, taskId: task.id, documentId, documentVersion };
       };
       if (previewBytes) return await commitFile(previewBytes);
@@ -1263,6 +1425,7 @@ if(ownsInstance)app.whenReady().then(async () => {
         })})`), aborted,
       ]);
       if (task.canceled) return { canceled: true, taskId: task.id };
+      if (prepared.issues?.length) return { issues:prepared.issues, taskId:task.id, documentId, documentVersion };
       if (format === 'assets') {
         const directory = await fs.realpath(localPath(result.filePath, process.cwd()));
         temporary = await fs.mkdtemp(path.join(directory, '.documd-assets-'));
@@ -1306,6 +1469,7 @@ if(ownsInstance)app.whenReady().then(async () => {
         clearTimeout(timer);
         await fs.rename(temporary, output);
         temporary = null;
+        lastExportLocation = { path:output, directory:true };
         return { count, failed: failures, path: output, taskId: task.id };
       }
       if (task.snapshot.slidev) {
@@ -1316,7 +1480,7 @@ if(ownsInstance)app.whenReady().then(async () => {
       }
       const bytes = format === 'pdf'
         ? await Promise.race([task.worker.webContents.printToPDF({ printBackground: true, preferCSSPageSize: true, pageSize: 'A4' }), aborted])
-        : format === 'png' ? await Promise.race([captureDocumentPng(worker, prepared.png), aborted])
+        : format === 'png' ? await Promise.race([captureDocumentPng(worker, prepared.png, scale), aborted])
           : format === 'html' ? Buffer.from(prepared.html, 'utf8') : Buffer.from(prepared.base64, 'base64');
       if (preview) {
         if (task.failure) throw task.failure;

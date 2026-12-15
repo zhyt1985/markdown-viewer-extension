@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { unzipSync } from 'fflate';
-import { documentMenu, exportFile, launchDesktop, openFile, openWorkspace } from './ui-helpers.js';
+import { showFiles, documentMenu, exportFile, launchDesktop, openFile, openWorkspace } from './ui-helpers.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const require = createRequire(new URL('../package.json', import.meta.url));
@@ -199,8 +199,10 @@ test('packaged desktop renders standalone files and Markdown fences with local d
 
     await t.test('Vega reads workspace-relative CSV from disk and reports remote or escaping data references', async () => {
       await pick(workspace, openWorkspace);
+      await showFiles(page);
       await page.locator('.tree-dir[data-name="图表"]').click();
       async function workspaceFile(file) {
+        await showFiles(page);
         await page.locator('.tree-file', { hasText: path.basename(file) }).click();
         await ready();
         assert.equal((await state()).document.filename, path.basename(file));

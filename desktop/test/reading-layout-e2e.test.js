@@ -73,6 +73,9 @@ test('reading layout, content zoom and native fullscreen preserve document state
 
     await t.test('three width presets and zoom affect only the reading surface and keep the current paragraph', async () => {
       await page.locator('#desktop-toolbar [data-shell-action="focus"]').click();
+      assert.equal(await page.isVisible('#status-bar'), false);
+      assert.equal(await page.isVisible('#app-header'), false);
+      await page.keyboard.press('Escape');
       const standard = await width();
       await layout('fullscreen');
       const wide = await width();
@@ -151,9 +154,9 @@ test('reading layout, content zoom and native fullscreen preserve document state
     });
 
     await t.test('native fullscreen toggles independently of focus mode, layout and document zoom', async () => {
-      await page.locator('#desktop-toolbar [data-shell-action="focus"]').click();
       await page.click('[data-shell-action="view-menu"]');
       await page.click('#fullscreen-toggle');
+      await page.locator('#desktop-toolbar [data-shell-action="focus"]').click();
       await page.waitForFunction(() => document.getElementById('fullscreen-toggle').getAttribute('aria-pressed') === 'true');
       assert.equal(await page.evaluate(() => window.desktop.fullscreen('get')), true);
       await zoom(125);

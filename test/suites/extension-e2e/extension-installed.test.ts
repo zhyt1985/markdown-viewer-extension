@@ -518,10 +518,13 @@ describe('installed Chrome extension (three open modes × full fixture matrix)',
       run: async (mode) => {
         const ctx = (n: string) => `[${mode}] list: ${n}`;
         await waitForContent(mode, 'ul');
-        const m = await measure(mode, ['ul', 'ol', 'ul li']);
-        assert.ok(px(firstOf(m, 'ul').paddingLeft) > 0, ctx('unordered list should keep indentation padding'));
-        assert.ok(px(firstOf(m, 'ol').paddingLeft) > 0, ctx('ordered list should keep indentation padding'));
-        const li = firstOf(m, 'ul li');
+        const unordered = `${contentSel(mode)} ul`;
+        const ordered = `${contentSel(mode)} ol`;
+        const item = `${unordered} li`;
+        const m = await measure(mode, [unordered, ordered, item]);
+        assert.ok(px(firstOf(m, unordered).paddingLeft) > 0, ctx('unordered list should keep indentation padding'));
+        assert.ok(px(firstOf(m, ordered).paddingLeft) > 0, ctx('ordered list should keep indentation padding'));
+        const li = firstOf(m, item);
         assert.equal(li.fontSize, '18.6667px', ctx('list items should use the body font size'));
         assert.ok(px(li.marginBottom) > 0, ctx('list items should keep bottom spacing'));
       },

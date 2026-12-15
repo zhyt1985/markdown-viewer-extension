@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { closeDialogs, documentMenu, launchDesktop, openFile, openSettings, openWorkspace } from './ui-helpers.js';
+import { showFiles, closeDialogs, documentMenu, launchDesktop, openFile, openSettings, openWorkspace } from './ui-helpers.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const require = createRequire(new URL('../package.json', import.meta.url));
@@ -94,7 +94,9 @@ test('local HTML previews use an isolated native view with scoped resources', { 
     let firstId;
     await t.test('workspace HTML loads relative styles, images, scripts and JSON in an independent session', async () => {
       await pick(workspace, openWorkspace);
+      await showFiles(page);
       await page.locator('.tree-dir[data-name="pages"]').click();
+      await showFiles(page);
       await page.locator('.tree-file', { hasText: name }).click();
       await ready(name);
       const state = await waitVisible(true);

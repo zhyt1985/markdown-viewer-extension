@@ -26,6 +26,10 @@ import { getFileType } from '../../../src/utils/file-wrapper';
 import { setSourceViewActive } from '../../../src/core/viewer/source-view';
 import { deliverFile } from '../../../src/utils/file-download';
 import { stripUrlQueryAndHash } from '../../../src/utils/document-url';
+import { getUiLocale } from '../../../src/ui/popup/i18n-helpers';
+import { mountThemeCards } from './ui/theme-cards';
+import { installReaderShell } from './ui/reader-shell';
+import { mountResourceIssues } from './ui/resource-issues';
 import { LAYOUT_MAX_WIDTHS } from '../../../src/ui/layout-presets';
 import { initSlidevViewer } from '../../../src/slidev/slidev-viewer';
 import { getWebExtensionApi } from '../../../src/utils/platform-info';
@@ -204,8 +208,9 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
   }
 
   function applyTocPanelSide(swapped: boolean): void {
-    document.body.classList.toggle('toc-position-right', swapped);
-    document.body.classList.toggle('gitbook-sidebar-left', swapped);
+    const rightSide = chromiumThemes ? !swapped : swapped;
+    document.body.classList.toggle('toc-position-right', rightSide);
+    document.body.classList.toggle('gitbook-sidebar-left', rightSide);
 
     const toggleTocBtn = document.getElementById('toggle-toc-btn');
     const toolbarLeft = document.querySelector('.toolbar-left');
@@ -215,7 +220,7 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
       return;
     }
 
-    if (swapped) {
+    if (rightSide) {
       toolbarRight.prepend(toggleTocBtn);
     } else {
       toolbarLeft.prepend(toggleTocBtn);
@@ -1246,6 +1251,20 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
   // handlers are what make setSourceToggleState()/the mode toggle usable, and
   // the per-document state they show is applied later by the presentation
   // effect, so there is nothing to wait for here.
+  if (chromiumThemes) document.getElementById('markdown-page')!.dataset.readingWidth = initialLayout;
+  const updateResourceIssues = chromiumThemes ? mountResourceIssues(getUiLocale, async line => {
+    const assembler = viewerAssembler;
+    if (!assembler || isCodeViewActive()) return;
+    const content = liveRawContent;
+    await assembler.toggleModeIntent();
+    if (content !== liveRawContent || !isCodeViewActive()) return;
+    const sourceLine = document.querySelector<HTMLElement>(`#mv-source-view [data-line-number="${line}"]`);
+    if (!sourceLine) return;
+    sourceLine.tabIndex = -1;
+    sourceLine.focus({ preventScroll:true });
+    sourceLine.scrollIntoView({ block:'center', behavior:'instant' });
+  }) : undefined;
+  const updateShellLocale = chromiumThemes ? installReaderShell(translate, getUiLocale, () => liveRawContent) : undefined;
   toolbarManager.initializeToolbar();
 
   // If TOC is disabled for the current file (non-.md), ensure the panel starts
@@ -1346,6 +1365,7 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
       updateActiveTocItem();
       refreshHeadingAnchors();
       restorePreviewScrollAfterRender(effect.targetLine);
+      updateResourceIssues?.();
     },
     applyTheme: async (themeId) => {
       const viewer = getOrCreateMountedViewerAdapter();
@@ -1848,7 +1868,7 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
 
   function labelMermaidLauncher() {
     const launcher = document.getElementById('mermaid-appearance-btn');
-    const label = mermaidAppearanceTitle(Localization.getLocale());
+    const label = mermaidAppearanceTitle(chromiumThemes ? getUiLocale() : Localization.getLocale());
     launcher?.setAttribute('aria-label', label);
     launcher?.setAttribute('title', label);
   }
@@ -1891,7 +1911,7 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
   function openMermaidPanel(launcher: HTMLElement): void {
     if (mermaidPanel || launcher.hidden || themeDialog?.open || themeExportUsers || themeSwitches || !currentThemeId || isCodeViewActive()) return;
     mermaidPanel = openMermaidAppearanceDialog({
-      launcher, locale: Localization.getLocale(), saved: mermaidSaved,
+      launcher, locale: getUiLocale(), saved: mermaidSaved,
       preview: async (values, code, current) => {
         const config = { ...platform.renderer.getThemeConfig(), mermaid: values };
         const [sample, figures] = await Promise.all([
@@ -1916,7 +1936,7 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
   }
   function currentThemeLabel() {
     const item = themeCatalog?.find(theme => theme.id === currentThemeId);
-    const label = item ? (!Localization.getLocale().startsWith('zh') ? item.name_en || item.name : item.name) : (currentThemeId || '');
+    const label = item ? (!getUiLocale().startsWith('zh') ? item.name_en || item.name : item.name) : (currentThemeId || '');
     if (!label) return currentThemeId || '';
     return themePreferences.documentThemeMode === 'system' ? label + ' · ' + themeText('document_theme_system') : label;
   }
@@ -1951,6 +1971,7 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
     async function preview(values: DocumentThemePreferences, dark: boolean) {
       const request = ++revision;
       apply.disabled = true;
+      previews.querySelectorAll('button').forEach((button, i) => button.setAttribute('aria-pressed', String((i === 1) === dark)));
       previews.hidden = values.documentThemeMode !== 'system';
       const [id] = documentThemeCandidates(values, dark);
       try {
@@ -1963,30 +1984,34 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
         if (dialog.open && request === revision) status.textContent = themeText('settings_save_failed');
       }
     }
-    const controls = mountDocumentThemeControls(body, themeCatalog, themeText, Localization.getLocale().startsWith('zh'), (values, key) => {
+    const controls = mountDocumentThemeControls(body, themeCatalog, themeText, getUiLocale().startsWith('zh'), (values, key) => {
       void preview(values, key === 'darkThemeId' || (key !== 'lightThemeId' && systemTheme.matches));
     });
     for (const [dark, label] of [[false, translate('document_theme_light')], [true, translate('document_theme_dark')]] as const) {
       const button = document.createElement('button');
       button.textContent = label;
-      button.onclick = () => { void preview(controls.getValues(), dark); };
+      button.onclick = () => { selectThemeSlot(dark); void preview(controls.getValues(), dark); };
       previews.append(button);
     }
     controls.setValues(themePreferences);
+    body.className = 'theme-options';
+    const selectThemeSlot = mountThemeCards(body, themeCatalog, translate, path => platform.resource.getURL(path));
     previews.hidden = themePreferences.documentThemeMode !== 'system';
+    previews.querySelectorAll('button').forEach((button, i) => button.setAttribute('aria-pressed', String((i === 1) === systemTheme.matches)));
     cancel.onclick = () => dialog.close();
     dialog.addEventListener('cancel', event => { if (savingTheme) event.preventDefault(); });
     dialog.addEventListener('close', () => {
       themeDialog = null;
       dialog.remove();
-      button.focus({ preventScroll: true });
+      const target = button.getClientRects().length ? button : document.getElementById('reader-more');
+      target?.focus({ preventScroll: true });
       void syncBrowserTheme();
     });
     apply.onclick = async () => {
       const values = controls.getValues();
       savingTheme = true;
       apply.disabled = cancel.disabled = true;
-      body.querySelectorAll('select').forEach(select => { select.disabled = true; });
+      body.inert = true;
       previews.querySelectorAll('button').forEach(button => { button.disabled = true; });
       try {
         await queueBrowserTheme(documentThemeCandidates(values, systemTheme.matches), true);
@@ -1998,7 +2023,7 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
       } finally {
         savingTheme = false;
         apply.disabled = cancel.disabled = false;
-        body.querySelectorAll('select').forEach(select => { select.disabled = false; });
+        body.inert = false;
         previews.querySelectorAll('button').forEach(button => { button.disabled = false; });
       }
     };
@@ -2026,6 +2051,7 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
       await Localization.setPreferredLocale(locale);
       lastAppliedUiLocale = locale;
       toolbarManager.applyLocale();
+      updateShellLocale?.();
       labelMermaidLauncher();
       const contentContainer = document.getElementById('markdown-content');
       if (contentContainer) {

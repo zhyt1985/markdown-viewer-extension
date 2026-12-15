@@ -239,7 +239,7 @@ async function endurance(app, page) {
     }
   }
   await openSettings(page);
-  await page.click('#clear-cache');
+  await page.click('#clear-cache'); await page.click('#maintenance-confirm');
   await page.waitForFunction(() => /缓存：0 项/.test(document.getElementById('cache-status').textContent));
   await closeDialogs(page);
   await checkpoint('after-cache-clear', 50, 20);
