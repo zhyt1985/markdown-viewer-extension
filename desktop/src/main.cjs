@@ -458,6 +458,8 @@ function cancelExport() {
 }
 
 if(ownsInstance)app.whenReady().then(async () => {
+  const appIcon = path.join(__dirname, 'assets', 'documd.png');
+  if (app.dock && !app.isPackaged) app.dock.setIcon(appIcon);
   const systemLocale = app.commandLine.getSwitchValue('lang') || app.getLocale();
   desktopLocale = resolveDesktopLocale('auto', systemLocale);
   await fs.mkdir(app.getPath('userData'), { recursive:true });
@@ -503,6 +505,7 @@ if(ownsInstance)app.whenReady().then(async () => {
   });
   window = new BrowserWindow({
     width: 1440, height: 940, minWidth: 960, minHeight: 640, show: false, title: `${manifest.productName} · ${manifest.version}`,
+    icon: appIcon,
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true },
   });

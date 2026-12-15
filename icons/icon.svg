@@ -1,14 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" width="7917" height="7917" fill-rule="evenodd" stroke-linejoin="round" clip-rule="evenodd">
-    <defs>
-        <linearGradient id="a" x1=".17" x2=".83" y1="-.07" y2="1.07">
-            <stop offset="0" stop-color="#3b82f6"/>
-            <stop offset=".5" stop-color="#2563eb"/>
-            <stop offset="1" stop-color="#1d4ed8"/>
-        </linearGradient>
-    </defs>
-    <g class="layer">
-        <title>Layer 1</title>
-        <path fill="url(#a)" fill-rule="nonzero" d="M686.89 32.70h6543.23c361.29 0 654.18 292.87 654.18 654.18v6543.23c0 361.31-292.89 654.2-654.18 654.2H684.08c-361.29 0-654.18-292.89-654.18-654.2V686.88c0-361.31 292.89-654.18 654.18-654.18"/>
-        <path fill="#fff" fill-rule="nonzero" d="M1203.255 6162.655v-4408.31h1102.046L3958.435 3407.476l1653.133-1653.133h1102.174v4408.311H5611.567V3313.713L3958.434 4966.846 2295.646 3327.775v2848.942z"/>
-    </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="tile" x1="0" x2="0.85" y1="0" y2="1">
+      <stop stop-color="#4379f6"/>
+      <stop offset="0.52" stop-color="#285bea"/>
+      <stop offset="1" stop-color="#1c40b4"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" x2="0" y1="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#edf4ff"/>
+    </linearGradient>
+  </defs>
+  <rect x="7" y="8" width="114" height="114" rx="28" fill="#152e87" opacity=".25"/>
+  <rect x="7" y="6" width="114" height="114" rx="28" fill="url(#tile)"/>
+  <rect x="7.5" y="6.5" width="113" height="113" rx="27.5" fill="none" stroke="#fff" stroke-opacity=".18"/>
+  <path d="M37 25h38l22 22v47a8 8 0 0 1-8 8H37a8 8 0 0 1-8-8V33a8 8 0 0 1 8-8Z"
+        fill="#142c9a" opacity=".36" transform="translate(0 3)"/>
+  <path d="M37 25h38l22 22v47a8 8 0 0 1-8 8H37a8 8 0 0 1-8-8V33a8 8 0 0 1 8-8Z"
+        fill="url(#paper)"/>
+  <path d="M75 25v15a7 7 0 0 0 7 7h15Z" fill="#a8c6ff"/>
+  <path d="M45 83V58l18 15 18-15v25" fill="none" stroke="#2352d2" stroke-width="8"
+        stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

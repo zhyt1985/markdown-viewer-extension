@@ -1,8 +1,14 @@
 #!/bin/bash
+set -euo pipefail
 
 # Icon generation script using rsvg-convert
 # Source SVG file
 SVG_FILE="icons/icon.svg"
+
+if [[ $# -gt 1 || ( $# -eq 1 && "$1" != "--desktop-and-browser" ) ]]; then
+    echo "Usage: $0 [--desktop-and-browser]" >&2
+    exit 1
+fi
 
 # Check if rsvg-convert is available
 if ! command -v rsvg-convert &> /dev/null; then
@@ -45,6 +51,31 @@ rsvg-convert -w 128 -h 128 "$SVG_FILE" -o icons/icon128.png
 echo "-> Windows desktop icon..."
 rsvg-convert -w 256 -h 256 "$SVG_FILE" | \
     magick - -define icon:auto-resize=256,128,64,48,32,24,16 icons/icon.ico
+
+if command -v iconutil &> /dev/null; then
+    echo "-> macOS desktop icon..."
+    icon_temp=$(mktemp -d)
+    trap 'rm -rf "$icon_temp"' EXIT
+    iconset="$icon_temp/documd.iconset"
+    mkdir -p "$iconset" desktop/icons
+    for size in 16 32 128 256 512; do
+        for scale in 1 2; do
+            pixels=$((size * scale))
+            inner_size=$(( (pixels * 94 + 50) / 100 ))
+            name="icon_${size}x${size}"
+            if [[ $scale -eq 2 ]]; then
+                name+="@2x"
+            fi
+            rsvg-convert -w "$inner_size" -h "$inner_size" "$SVG_FILE" | \
+                magick - -gravity center -background transparent -extent "${pixels}x${pixels}" "PNG32:$iconset/$name.png"
+        done
+    done
+    iconutil -c icns "$iconset" -o desktop/icons/documd.icns
+fi
+
+if [[ "${1:-}" == "--desktop-and-browser" ]]; then
+    exit 0
+fi
 
 # ============================================
 # Android App Icons (mipmap) - with padding

@@ -37,8 +37,11 @@ const macOptions = {
     continueOnError: false,
   },
 };
-const windowsIcon = path.join(root, 'icons/icon.ico');
-if (process.platform === 'win32') await fs.access(windowsIcon);
+const icon = {
+  darwin: path.join(root, 'desktop/icons/documd.icns'),
+  win32: path.join(root, 'icons/icon.ico'),
+}[process.platform];
+if (icon) await fs.access(icon);
 if (electronZipDir) {
   const checksums = (await import('electron/checksums.json', { with: { type: 'json' } })).default;
   const digest = createHash('sha256').update(await fs.readFile(path.join(electronZipDir, filename))).digest('hex');
@@ -55,7 +58,7 @@ try {
     appBundleId: manifest.appId,
     appVersion: manifest.version,
     win32metadata: { ProductName: manifest.productName, FileDescription: manifest.productName, InternalName: manifest.name },
-    ...(process.platform === 'win32' ? { icon: windowsIcon } : {}),
+    ...(icon ? { icon } : {}),
     platform: process.platform, arch: process.arch,
     electronVersion,
     ...(process.platform === 'darwin' ? macOptions : {}),
