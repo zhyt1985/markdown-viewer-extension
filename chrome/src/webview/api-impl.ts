@@ -18,6 +18,8 @@ import {
 } from '../../../src/services';
 
 import type { LocaleMessages } from '../../../src/services';
+import type { DownloadOptions } from '../../../src/services/file-service';
+import { deliverFile } from '../../../src/utils/file-download';
 
 import { OffscreenRenderHost } from './hosts/offscreen-render-host';
 
@@ -72,17 +74,35 @@ const storageService = new StorageService(serviceChannel);
  * .com). The plain message is the one the export menu already uses.
  */
 class ChromeFileService extends FileService {
-  requestDownloadPermission(): Promise<boolean> {
-    return new Promise((resolve) => {
-      try {
-        chrome.runtime.sendMessage({ type: 'REQUEST_DOWNLOADS_PERMISSION' }, (response) => {
-          void chrome.runtime.lastError;
-          resolve(Boolean((response as { granted?: boolean } | undefined)?.granted));
-        });
-      } catch {
-        resolve(false);
-      }
+  private useWorkspaceHost = false;
+
+  enableWorkspaceDownloads(): void {
+    this.useWorkspaceHost = true;
+  }
+
+  override async download(data: Blob | string, filename: string, options: DownloadOptions = {}): Promise<void> {
+    if (!this.useWorkspaceHost) {
+      return super.download(data, filename, options);
+    }
+
+    const blob = data instanceof Blob ? data : undefined;
+    await deliverFile({
+      filename,
+      mimeType: blob?.type || options.mimeType || 'application/octet-stream',
+      content: typeof data === 'string' ? data : await this.blobToBase64(data),
+      encoding: 'base64',
     });
+  }
+
+  async requestDownloadPermission(): Promise<boolean> {
+    if (this.useWorkspaceHost || window.location.protocol === 'file:') return false;
+
+    try {
+      const response = await chrome.runtime.sendMessage({ type: 'REQUEST_DOWNLOADS_PERMISSION' });
+      return Boolean((response as { granted?: boolean } | undefined)?.granted);
+    } catch {
+      return false;
+    }
   }
 }
 
@@ -488,7 +508,7 @@ export class ChromePlatformAPI {
   
   // Services
   public readonly storage: StorageService;
-  public readonly file: FileService;
+  public readonly file: ChromeFileService;
   public readonly fileState: FileStateService;
   public readonly resource: ChromeResourceService;
   public readonly message: ChromeMessageService;

@@ -2012,13 +2012,15 @@ html[data-source-view] #markdown-page {
   }
   .chrome-reader #reader-export button:last-child:enabled,
   .chrome-reader #browser-document-theme-dialog footer button:last-child:enabled,
-  .chrome-reader #export-details-btn:enabled,
-  .chrome-reader #download-btn:enabled { color:ButtonText; background:ButtonFace; border:2px solid ButtonText; }
+  .chrome-reader #toolbar :is(#export-details-btn,#download-btn) {
+    color:ButtonText; background:ButtonFace; border:2px solid ButtonText;
+  }
   .chrome-reader #reader-export section { color:CanvasText; background:Canvas; border:1px solid ButtonText; }
   .chrome-reader #reader-export p { color:CanvasText; }
   .chrome-reader #reader-export button:first-child { color:LinkText; }
   .chrome-reader #reader-export label:has(:checked) { color:CanvasText; background:Canvas; border-color:Highlight; }
-  .chrome-reader button:disabled { color:GrayText; }
+  .chrome-reader button:disabled,
+  .chrome-reader #toolbar :is(#export-details-btn,#download-btn):disabled { color:GrayText; }
   .chrome-reader #markdown-content a { color:LinkText; text-decoration:underline; }
   .chrome-reader #mv-source-view .reader-source-match { outline:1px solid Highlight; outline-offset:-1px; }
 }

@@ -1,6 +1,51 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import { test } from 'node:test';
+import { strFromU8, unzipSync } from 'fflate';
 import { launchExtensionContext, MOCK_DIRECTORY_PICKER_JS } from '../../helpers/extension-e2e.ts';
+
+test('workspace export downloads Word and HTML without the downloads permission', {
+  timeout: 45000, skip: process.env.MV_SKIP_EXT_TESTS === '1',
+}, async () => {
+  const harness = await launchExtensionContext('documd-workspace-export-', { acceptDownloads: true });
+  try {
+    const { context, extensionId } = harness;
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    const filename = '工作区导出.md';
+    const heading = '工作区导出验证';
+    const paragraph = '核对下载文件的正文';
+    await page.addInitScript({ content: `(${MOCK_DIRECTORY_PICKER_JS})(${JSON.stringify({
+      [filename]: `# ${heading}\n\n${paragraph}`,
+    })})` });
+    await page.goto(`chrome-extension://${extensionId}/ui/workspace/workspace.html`);
+    await page.locator('#pick-directory').press('Enter');
+    await page.locator('#workspace-drawer').getByRole('button', { name: filename }).press('Enter');
+    const frame = page.frameLocator('#preview-frame');
+    await frame.getByRole('heading', { name: heading }).waitFor();
+    // A fresh install can run with the optional permission denied.
+    const permissions = () => page.evaluate(() => chrome.permissions.contains({ permissions: ['downloads'] }));
+    assert.equal(await permissions(), false);
+    const dialog = frame.locator('#reader-export');
+    for (const format of ['Word', 'HTML']) {
+      await frame.locator('#export-details-btn').press('Enter');
+      await dialog.locator(`input[value="${format}"]`).check();
+      const [download] = await Promise.all([
+        page.waitForEvent('download', { timeout: 12000 }),
+        dialog.getByRole('button', { name: new RegExp(`(?:导出|Export) ${format}`) }).press('Enter'),
+      ]);
+      const extension = format === 'Word' ? 'docx' : 'html';
+      assert.equal(download.suggestedFilename(), `工作区导出.${extension}`);
+      const bytes = await fs.readFile((await download.path())!);
+      const content = format === 'Word' ? strFromU8(unzipSync(bytes)['word/document.xml']) : strFromU8(bytes);
+      assert.ok(content.includes(heading));
+      assert.ok(content.includes(paragraph));
+      assert.equal(await permissions(), false);
+    }
+  } finally {
+    await harness.close();
+  }
+});
 
 test('workspace drawer, tabs, compact toolbar and focus mode work with the installed extension', {
   timeout: 60000, skip: process.env.MV_SKIP_EXT_TESTS === '1',
@@ -229,7 +274,7 @@ test('Chrome exposes keyboard focus, accessible names and selected states in for
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
     await page.setViewportSize({ width:720, height:740 });
-    await page.emulateMedia({ forcedColors:'active', colorScheme:'dark' });
+    await page.emulateMedia({ forcedColors:'active', colorScheme:'light' });
     await page.addInitScript({ content:`(${MOCK_DIRECTORY_PICKER_JS})(${JSON.stringify({
       'first.md':'# First\n\n[A link](https://example.invalid)', 'second.md':'# Second',
     })})` });
@@ -256,7 +301,26 @@ test('Chrome exposes keyboard focus, accessible names and selected states in for
     await first.locator('xpath=following-sibling::button').press('Enter');
     await frame.getByRole('heading',{ name:'Second' }).waitFor();
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-current') === 'page');
-    await frame.locator('#export-details-btn').press('Enter');
+    const exportButton = frame.locator('#export-details-btn');
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ forcedColors:'active', colorScheme });
+      const { actual, expected } = await exportButton.evaluate(button => {
+        const reference = document.createElement('button');
+        reference.style.color = 'ButtonText';
+        reference.style.backgroundColor = 'ButtonFace';
+        document.body.append(reference);
+        const { color, backgroundColor } = getComputedStyle(reference);
+        reference.remove();
+        const style = getComputedStyle(button);
+        const caption = getComputedStyle(button, '::after');
+        return {
+          actual: { text: style.color, background: style.backgroundColor, caption: caption.color },
+          expected: { text: color, background: backgroundColor, caption: color },
+        };
+      });
+      assert.deepEqual(actual, expected, `${colorScheme} forced colors use the system button palette`);
+    }
+    await exportButton.press('Enter');
     const dialog = frame.getByRole('dialog',{ name:/导出文档|Export document/ });
     await dialog.waitFor();
     assert.match(await dialog.ariaSnapshot(),/radio .*PDF.*\[checked\]/);

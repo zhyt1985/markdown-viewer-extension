@@ -36,6 +36,7 @@ export interface SaveFileTarget {
 export interface ToolbarExportSnapshot {
   markdown: string;
   filename: string;
+  sourceFilename: string;
   title: string;
   container: HTMLElement | null;
   renderer: PluginRenderer;

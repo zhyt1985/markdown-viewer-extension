@@ -131,14 +131,7 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
     }
     const report = exportReporter('Word', snapshot?.filename ?? getDocumentFilename());
 
-    // Request downloads permission only for remote files (local files use <a download> fallback)
-    if (!window.location.protocol.startsWith('file')) {
-      try {
-        await chrome.runtime.sendMessage({ type: 'REQUEST_DOWNLOADS_PERMISSION' });
-      } catch {
-        // Ignore - background will fall back if permission denied
-      }
-    }
+    await globalThis.platform?.file?.requestDownloadPermission?.();
 
     try {
       downloadBtn.disabled = true;
@@ -207,21 +200,15 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
     if (!downloadBtn || downloadBtn.disabled) {
       return;
     }
-    const report = exportReporter('HTML', snapshot?.filename ?? getDocumentFilename());
+    const filename = snapshot?.sourceFilename ?? getFilenameFromURL();
+    const report = exportReporter('HTML', filename);
 
     const page = snapshot ? snapshot.container : document.getElementById('markdown-page');
     if (!page) {
       return;
     }
 
-    // Request downloads permission only for remote files (local files use <a download> fallback)
-    if (!window.location.protocol.startsWith('file')) {
-      try {
-        await chrome.runtime.sendMessage({ type: 'REQUEST_DOWNLOADS_PERMISSION' });
-      } catch {
-        // Ignore - background will fall back if permission denied
-      }
-    }
+    await globalThis.platform?.file?.requestDownloadPermission?.();
 
     const originalContent = downloadBtn.innerHTML;
     let exportError: string | null = null;
@@ -241,7 +228,7 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
 
       await exportHtmlFlow({
         container: page,
-        filename: snapshot?.filename ?? getFilenameFromURL(),
+        filename,
         title: snapshot?.title ?? (document.title || getFilenameFromURL()),
         platform: globalThis.platform,
         onProgress: (completed, total) => {
@@ -285,13 +272,7 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
     }
     const report = exportReporter('EPUB', snapshot?.filename ?? getDocumentFilename());
 
-    if (!window.location.protocol.startsWith('file')) {
-      try {
-        await chrome.runtime.sendMessage({ type: 'REQUEST_DOWNLOADS_PERMISSION' });
-      } catch {
-        // Ignore - background will fall back if permission denied
-      }
-    }
+    await globalThis.platform?.file?.requestDownloadPermission?.();
 
     const originalContent = downloadBtn.innerHTML;
     let exportError: string | null = null;
@@ -718,13 +699,8 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
       return;
     }
 
-    // Request downloads permission only for remote files (local files use <a download> fallback)
-    if (kind !== 'pdf' && !window.location.protocol.startsWith('file')) {
-      try {
-        await chrome.runtime.sendMessage({ type: 'REQUEST_DOWNLOADS_PERMISSION' });
-      } catch {
-        // Ignore - background will fall back if permission denied
-      }
+    if (kind !== 'pdf') {
+      await globalThis.platform?.file?.requestDownloadPermission?.();
     }
 
     const originalContent = btn.innerHTML;

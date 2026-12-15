@@ -1846,6 +1846,7 @@ export async function initializeViewerMain(options: ViewerMainOptions): Promise<
     const page = snapshotDom ? document.getElementById('markdown-page') : null;
     const snapshot: ToolbarExportSnapshot = {
       filename,
+      sourceFilename: getFilenameFromURL(),
       title: document.title || filename,
       markdown: snapshotDom ? '' : exportMarkdown(liveRawContent),
       container: page ? page.cloneNode(true) as HTMLElement : null,

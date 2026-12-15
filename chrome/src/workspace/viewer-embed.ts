@@ -64,6 +64,9 @@ const embedModuleId = Math.random().toString(36).slice(2, 7);
  *  interleaves (1,1,2,2,…) instead of counting up once. */
 let embedTraceSeq = 0;
 const EMBED_MODE = new URLSearchParams(window.location.search).get('embed') === '1';
+if (!EMBED_MODE && window.parent !== window && window.location.ancestorOrigins[0] === window.location.origin) {
+  platform.file.enableWorkspaceDownloads();
+}
 let pendingWorkspaceHistoryUi: WorkspaceHistoryUiMessage | null = null;
 
 const workspaceEmbedBridge = createWorkspaceEmbedBridge({
