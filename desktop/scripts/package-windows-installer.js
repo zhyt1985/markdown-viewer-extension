@@ -15,7 +15,61 @@ function option(name, fallback) {
 if (process.platform !== 'win32') throw Error('Build this installer on Windows');
 const source = path.resolve(option('--app-dir', path.join(root, 'dist/desktop/packages/documd-desktop-win32-x64')));
 const output = path.resolve(option('--out-dir', path.join(root, 'dist/desktop/packages/windows-installer')));
-const compiler = option('--makensis', process.env.DOCUMD_MAKENSIS || 'makensis.exe');
+const configuredCompiler = option('--makensis', process.env.DOCUMD_MAKENSIS);
+const searchPath = (process.env.PATH || '').split(path.delimiter).map(dir => dir.trim().replace(/^"|"$/g, '')).filter(path.isAbsolute);
+
+async function firstFile(candidates) {
+  for (const candidate of candidates) {
+    const stat = await fs.stat(candidate).catch(error => {
+      if (['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(error.code)) return undefined;
+      throw error;
+    });
+    if (stat?.isFile()) return candidate;
+  }
+}
+
+async function findCompiler() {
+  if (configuredCompiler) {
+    const executable = path.extname(configuredCompiler) ? configuredCompiler : `${configuredCompiler}.exe`;
+    const candidates = [path.resolve(executable)];
+    if (path.basename(executable) === executable) {
+      candidates.push(...searchPath.map(dir => path.join(dir, executable)));
+    }
+    return firstFile(candidates);
+  }
+  const programFiles = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.ProgramW6432].filter(Boolean);
+  const installed = await firstFile([
+    ...searchPath.map(dir => path.join(dir, 'makensis.exe')),
+    ...new Set(programFiles.map(dir => path.join(dir, 'NSIS', 'makensis.exe'))),
+  ]);
+  if (installed) return installed;
+  const portable = await Array.fromAsync(fs.glob('test-results/desktop/windows-installer-*/tools/nsis-*/Bin/makensis.exe', { cwd: root }));
+  portable.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+  return firstFile(portable.map(file => path.join(root, file)));
+}
+
+const compiler = await findCompiler();
+if (!compiler) {
+  console.error(configuredCompiler ? `找不到指定的 NSIS 编译器 ${configuredCompiler}` : '找不到 NSIS 编译器 makensis.exe。');
+  console.error('请安装 NSIS，或通过 DOCUMD_MAKENSIS 或 --makensis 指定已有的 makensis.exe。');
+  process.exit(1);
+}
+const version = spawnSync(compiler, ['/VERSION'], { encoding: 'utf8' });
+if (version.error || version.status !== 0) {
+  console.error(`无法运行 NSIS 编译器 ${compiler}`);
+  console.error(version.error?.message || version.stderr?.trim() || `退出码 ${version.status}`);
+  process.exit(1);
+}
+console.log(`NSIS ${version.stdout.trim()} · ${compiler}`);
+
+if (args.includes('--build-app')) {
+  for (const file of ['desktop/build.js', 'desktop/package.js']) {
+    const build = spawnSync(process.execPath, [file], { cwd: root, stdio: 'inherit' });
+    if (build.error) throw build.error;
+    if (build.status !== 0) process.exit(build.status ?? 1);
+  }
+}
+
 const manifest = JSON.parse(await fs.readFile(path.join(root, 'desktop/app-manifest.json'), 'utf8'));
 const archive = path.join(source, 'resources/app.asar');
 await fs.access(path.join(source, `${manifest.name}.exe`));

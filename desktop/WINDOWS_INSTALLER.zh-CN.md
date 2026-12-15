@@ -17,7 +17,19 @@
 
 ## 重新生成
 
-使用 [NSIS 官方便携编译器](https://nsis.sourceforge.io/Download)（本轮使用 3.11），无需将编译器安装到系统。先按现有流程生成 Windows 便携目录，然后在项目根目录运行：
+在 Windows x64 的项目根目录运行以下命令。脚本先检查 NSIS 编译器，再构建桌面应用、生成便携目录和安装程序。
+
+```powershell
+npm run package:windows-installer
+```
+
+脚本优先使用 `--makensis` 或 `DOCUMD_MAKENSIS` 指定的编译器。未指定时，会依次查找 `PATH`、Windows 的常见 NSIS 安装目录和仓库打包记录中保留的便携编译器。如果没有找到，可安装 [NSIS](https://nsis.sourceforge.io/Download) 或用下面的命令指定已有的编译器。
+
+```powershell
+npm run package:windows-installer -- --makensis 'D:\tools\nsis-3.11\Bin\makensis.exe'
+```
+
+如果便携目录已经生成，可直接从现有文件编译安装程序。
 
 ```powershell
 node desktop/scripts/package-windows-installer.js --makensis 'D:\tools\nsis-3.11\Bin\makensis.exe'
