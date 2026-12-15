@@ -211,7 +211,7 @@ function controls() {
   diagramSource.setAttribute('aria-pressed', String(Boolean(editState?.diagramType && !document.getElementById('mv-source-view').hidden)));
   document.getElementById('open-workspace').disabled = busy;
   for (const button of document.querySelectorAll('.tab-open')) button.disabled = busy && !openingPreview;
-  for (const button of document.querySelectorAll('.tab-close, .tree-dir, .tree-file[data-supported="true"], .tree-page-button, .workspace-refresh, .workspace-close, .recent-open, .recent-workspace-open, .search-result')) button.disabled = busy;
+  for (const button of document.querySelectorAll('.tab-close, .tab-group button, .tree-dir, .tree-file[data-supported="true"], .tree-page-button, .workspace-refresh, .workspace-close, .recent-open, .recent-workspace-open, .search-result')) button.disabled = busy;
   const slideExport = editState?.slidev && window.desktopViewer.slideStatus()?.issues === 0;
   for (const button of exportButtons) button.disabled = busy || Boolean(themeSelection || mermaidPanel) || themeUpdating || mermaidUpdating || (!editable && !editState?.diagramType && !(slideExport && button.id === 'pdf')) || exporting || !request || editorPending() || editState?.documentVersion !== request?.documentVersion;
   const themeAvailable = !busy && !themeUpdating && editable && !editState.slidev && matchedPreview() && Boolean(window.desktopViewer.documentTheme());
@@ -585,12 +585,17 @@ window.desktop.onExternalOpen(()=>{void drainExternalOpens();});
 let dragDepth=0;
 function hideDrop(){dragDepth=0;document.getElementById('drop-overlay').hidden=true;}
 window.addEventListener('dragenter',event=>{
+  if (event.dataTransfer?.types.includes(tabDragType)) return;
   event.preventDefault();if(!Array.from(event.dataTransfer?.types||[]).includes('Files'))return;
   dragDepth++;document.getElementById('drop-overlay').hidden=false;
 });
-window.addEventListener('dragover',event=>{event.preventDefault();if(event.dataTransfer)event.dataTransfer.dropEffect=Array.from(event.dataTransfer.types).includes('Files')?'copy':'none';});
+window.addEventListener('dragover',event=>{
+  if (event.dataTransfer?.types.includes(tabDragType)) return;
+  event.preventDefault();if(event.dataTransfer)event.dataTransfer.dropEffect=Array.from(event.dataTransfer.types).includes('Files')?'copy':'none';
+});
 window.addEventListener('dragleave',()=>{if(--dragDepth<=0)hideDrop();});
 window.addEventListener('drop',event=>{
+  if (event.dataTransfer?.types.includes(tabDragType)) return;
   const files=Array.from(event.dataTransfer?.files||[]);
   hideDrop();
   if(!files.length&&event.target.closest?.('.cm-content'))return;
@@ -604,25 +609,144 @@ window.addEventListener('drop',event=>{
 },{capture:true});
 window.addEventListener('blur',hideDrop);
 
+const tabsBar = document.getElementById('tabs');
+const tabDragType = 'application/x-documd-tab';
+let tabColors = {}, draggedTab, tabDrop;
+
+function clearTabDrop() {
+  if (tabDrop) delete tabDrop.element.dataset.dropPosition;
+  tabDrop = null;
+}
+
+tabsBar.addEventListener('dragstart', event => {
+  const item = event.target.closest('.document-tab, .tab-group');
+  if (!item || opening || booting || event.target.closest('.tab-close, .tab-group-menu')) { event.preventDefault(); return; }
+  draggedTab = { id: item.dataset.documentId || item.dataset.groupId, group: Boolean(item.dataset.groupId) };
+  event.dataTransfer.setData(tabDragType, draggedTab.id);
+  event.dataTransfer.effectAllowed = 'move';
+});
+tabsBar.addEventListener('dragover', event => {
+  if (!draggedTab || !event.dataTransfer.types.includes(tabDragType)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'move';
+  const bar = tabsBar.getBoundingClientRect();
+  if (event.clientX - bar.left < 24) tabsBar.scrollLeft -= 16;
+  else if (bar.right - event.clientX < 24) tabsBar.scrollLeft += 16;
+  const element = event.target.closest('.document-tab, .tab-group') || tabsBar;
+  const targetId = element.dataset.documentId || element.dataset.groupId || null;
+  const rect = element.getBoundingClientRect();
+  const fraction = (event.clientX - rect.left) / rect.width;
+  const position = !draggedTab.group && element.dataset.groupId && fraction >= .25 && fraction <= .75
+    ? 'inside' : fraction < .5 ? 'before' : 'after';
+  clearTabDrop();
+  if (targetId === draggedTab.id) return;
+  tabDrop = { element, targetId, position };
+  element.dataset.dropPosition = position;
+});
+tabsBar.addEventListener('dragleave', event => {
+  if (!tabsBar.contains(event.relatedTarget)) clearTabDrop();
+});
+tabsBar.addEventListener('drop', event => {
+  if (!draggedTab || !event.dataTransfer.types.includes(tabDragType)) return;
+  event.preventDefault();
+  const target = tabDrop;
+  const id = draggedTab.id;
+  draggedTab = null;
+  clearTabDrop();
+  if (target) void changeTabLayout({ action: 'reorder', id, targetId: target.targetId, position: target.position })
+    .catch(error => bindUi(status, '操作失败：{0}', error.message));
+});
+document.addEventListener('dragend', () => { draggedTab = null; clearTabDrop(); });
+
+function tabGroupHeader(group, count) {
+  const header = document.createElement('div');
+  header.className = 'tab-group';
+  header.dataset.groupId = group.id;
+  header.dataset.tabColor = group.color;
+  header.draggable = true;
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'tab-group-toggle';
+  toggle.setAttribute('aria-expanded', String(!group.collapsed));
+  bindUiAttribute(toggle, 'aria-label', '分组 {0}，{1} 个标签', group.name, count);
+  const arrow = document.createElement('span');
+  arrow.setAttribute('aria-hidden', 'true');
+  arrow.textContent = group.collapsed ? '▸' : '▾';
+  const name = document.createElement('span');
+  name.textContent = group.name;
+  name.className = 'tab-group-name';
+  const number = document.createElement('span');
+  number.className = 'tab-group-count';
+  number.setAttribute('aria-hidden', 'true');
+  number.textContent = count;
+  toggle.append(arrow, name, number);
+  toggle.title = group.name;
+  toggle.addEventListener('click', () => {
+    void changeTabLayout({ action: 'toggle-group', id: group.id })
+      .then(changed => { if (changed) tabsBar.querySelector(`[data-group-id="${group.id}"] .tab-group-toggle`)?.focus({ preventScroll:true }); })
+      .catch(error => bindUi(status, '操作失败：{0}', error.message));
+  });
+  const menu = document.createElement('button');
+  menu.type = 'button';
+  menu.className = 'tab-group-menu';
+  menu.textContent = '⋯';
+  menu.setAttribute('aria-haspopup', 'menu');
+  menu.setAttribute('aria-expanded', 'false');
+  bindUiAttribute(menu, 'aria-label', '分组 {0} 的操作', group.name);
+  header.append(toggle, menu);
+  return header;
+}
+
 function updateTabs(items, selectedId) {
   const activeVisit=visits[visitIndex];visits=visits.filter(item=>items.some(tab=>tab.documentId===item.id));visitIndex=activeVisit?visits.indexOf(activeVisit):-1;
   tabItems = items; activeId = selectedId;
   editor.retain(items.map(item => item.documentId));
-  const container = document.getElementById('tabs'); container.replaceChildren();
+  const content = document.createDocumentFragment();
+  const groupCounts = new Map();
+  for (const { group } of items) if (group) groupCounts.set(group.id, (groupCounts.get(group.id) || 0) + 1);
+  const firstVisible = items.find(item => !item.group?.collapsed);
   for (const item of items) {
+    if (item.group && groupCounts.has(item.group.id)) {
+      content.append(tabGroupHeader(item.group, groupCounts.get(item.group.id)));
+      groupCounts.delete(item.group.id);
+    }
+    if (item.group?.collapsed && item.documentId !== selectedId) continue;
     const tab = document.createElement('div'); tab.className = 'document-tab'; tab.dataset.documentId = item.documentId;
+    tab.draggable = true;
+    if (item.group) tab.dataset.tabGroupColor = item.group.color;
+    if (item.color) tab.dataset.tabColor = item.color;
     tab.classList.toggle('selected',item.documentId === selectedId);
     const open = document.createElement('button'); open.className = 'tab-open'; open.textContent = `${uiFilename(item)}${item.dirty ? ' *' : ''}${item.external ? ' ↻' : ''}`;
     open.title = item.documentPath; open.setAttribute('role', 'tab'); open.setAttribute('aria-selected', String(item.documentId === selectedId));
     open.setAttribute('aria-keyshortcuts','Shift+F10');
-    open.tabIndex = item.documentId === selectedId || (!selectedId && item === items[0]) ? 0 : -1;
+    open.tabIndex = item.documentId === selectedId || (!selectedId && item === firstVisible) ? 0 : -1;
+    if (item.color) bindUiAttribute(open, 'aria-description', '标签颜色：{0}', ui(tabColors[item.color]));
     open.addEventListener('click', () => { void activateTab(item.documentId); });
     const close = document.createElement('button'); close.className = 'tab-close'; close.textContent = '×';
     bindUiAttribute(close, 'aria-label', "关闭 {0}", uiFilename(item));
     close.addEventListener('click', () => { void closeTabs('current',item.documentId); });
-    tab.append(open, close); container.append(tab);
+    tab.append(open, close); content.append(tab);
   }
+  tabsBar.replaceChildren(content);
   controls();
+}
+async function changeTabLayout(payload) {
+  if (opening || booting) return false;
+  opening = true;
+  controls();
+  try {
+    await flushEditor();
+    const result = await window.desktop.changeTabLayout(payload);
+    if (result.layoutError) throw Error(result.layoutError);
+    updateTabs(result.tabs, result.activeId);
+    if (result.persistenceWarning) bindUi(status, result.persistenceWarning);
+    return true;
+  } finally {
+    opening = false;
+    controls();
+    schedulePreview();
+    void drainExternalOpens();
+  }
 }
 async function closeTabs(mode,documentId) {
   if (opening || booting) return;
@@ -631,8 +755,10 @@ async function closeTabs(mode,documentId) {
     const result=await window.desktop.closeTabs({mode,documentId});canceled=Boolean(result.canceled);
     return afterClose(result);
   });
-  const target=canceled?document.querySelector(`.document-tab[data-document-id="${documentId}"] .tab-open`):document.querySelector('.tab-open[tabindex="0"]');
-  (target||document.querySelector('#welcome [data-shell-action="new-document"]'))?.focus({preventScroll:true});
+  const target = canceled && mode === 'group' ? tabsBar.querySelector(`[data-group-id="${documentId}"] .tab-group-menu`)
+    : canceled ? tabsBar.querySelector(`.document-tab[data-document-id="${documentId}"] .tab-open`)
+      : tabsBar.querySelector('.tab-open[tabindex="0"]') || tabsBar.querySelector('.tab-group-toggle');
+  (target || document.querySelector('#welcome [data-shell-action="new-document"]'))?.focus({preventScroll:true});
 }
 async function afterClose(result) {
   if (result.canceled) return null;
@@ -646,7 +772,7 @@ async function afterClose(result) {
   }
   updateTabs(result.tabs, result.activeId);
   if (result.activeId) return null;
-  if (result.tabs.length) return window.desktop.activate(result.tabs[result.tabs.length - 1].documentId);
+  if (result.tabs.length) return window.desktop.activate(result.nextId || result.tabs[result.tabs.length - 1].documentId, result.keepGroupCollapsed);
   bindUi(status, "文档已关闭");
   return null;
 }
@@ -1312,6 +1438,7 @@ void window.desktopViewer.init().then(async () => {
   await applyLocale();
   await initializeSettingsForm();
   const session = await window.desktop.session();
+  tabColors = session.tabColors;
   for (const workspace of session.workspaces) {
     try { await showWorkspace(workspace); } catch (error) { session.warnings.push(ui("目录加载失败：{0}", error.message)); }
   }
@@ -1432,8 +1559,10 @@ assetField('save').onclick = async () => {
 };
 window.desktopApp = {
   closeTabs,
+  changeTabLayout,
+  openInTabGroup: id => openFromPicker(() => window.desktop.openInTabGroup(id)),
   revealWorkspaceFile,
-  state:() => ({ document:editState, tabs:tabItems, busy:opening || booting, dirty:editorDirty(), exporting, task:lastTask,
+  state:() => ({ document:editState, tabs:tabItems, tabColors, busy:opening || booting, dirty:editorDirty(), exporting, task:lastTask,
     themePreview:Boolean(themeSelection || mermaidPanel) || themeUpdating || mermaidUpdating, preview:{running:previewRunning,live:livePreview,synchronized:scrollSync,current:matchedPreview()} }),
   configurePreview:preferences => {
     if(typeof preferences.livePreview==='boolean' && preferences.livePreview!==livePreview) {

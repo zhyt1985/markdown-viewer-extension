@@ -87,6 +87,7 @@ for (const file of ['build/pdf.min.mjs', 'build/pdf.worker.min.mjs', 'LICENSE'])
 await fs.copyFile(path.join(here, 'src/pdf-preview.js'), path.join(output, 'assets/pdf-preview.js'));
 await fs.copyFile(path.join(here, 'src/draft-store.cjs'), path.join(output, 'draft-store.cjs'));
 await fs.copyFile(path.join(here, 'src/open-inbox.cjs'), path.join(output, 'open-inbox.cjs'));
+await fs.copyFile(path.join(here, 'src/tab-layout.cjs'), path.join(output, 'tab-layout.cjs'));
 await fs.copyFile(path.join(here, 'src/local-navigation.cjs'), path.join(output, 'local-navigation.cjs'));
 await fs.copyFile(path.join(here, 'src/annotation-store.cjs'), path.join(output, 'annotation-store.cjs'));
 await fs.copyFile(path.join(here, 'src/html-preview.cjs'), path.join(output, 'html-preview.cjs'));

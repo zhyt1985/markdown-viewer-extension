@@ -40,7 +40,8 @@ test('tab context menus close the clicked document or the confirmed group withou
     await t.test('right click targets an inactive tab and close-current leaves the active document and position intact',async()=>{
       await page.locator('#reader').evaluate(node=>node.scrollTop=1000);const top=await page.locator('#reader').evaluate(node=>node.scrollTop);
       await menu('B');assert.equal(await page.locator('.tab-open[aria-selected="true"]').innerText(),'A.md');
-      assert.deepEqual(await page.locator('[data-shell-menu="tabs"] button').allTextContents(),['复制完整路径','关闭当前文件','关闭其他文件','关闭全部文件']);
+      assert.deepEqual(await page.locator('[data-shell-menu="tabs"] button:visible').allTextContents(),
+        ['复制完整路径','标签颜色…','新建分组…','移到已有分组…','关闭当前文件','关闭其他文件','关闭全部文件']);
       await page.screenshot({path:path.join(artifacts,'context-menu.png'),scale:'css'});
       await command('current');assert.equal(await page.locator('.document-tab').count(),2);assert.equal(await page.locator('.tab-open').filter({hasText:/^B\.md/}).count(),0);
       assert.equal(await page.locator('#markdown-content h1').innerText(),'A');assert.ok(Math.abs(await page.locator('#reader').evaluate(node=>node.scrollTop)-top)<3);

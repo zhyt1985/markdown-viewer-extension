@@ -6,7 +6,9 @@
   let inspectorSection = 'outline';
   const zoomSteps = [0.25, 0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
   let readingPreferences=null,readingDefaults=null;
-  let contextTabId=null;
+  let contextTabId=null, contextGroupId=null, tabLayoutAction=null;
+  const tabLayoutDialog = document.getElementById('tab-layout-dialog');
+  const tabLayoutForm = document.getElementById('tab-layout-form');
   let readerContext, readerActionPending = false;
   const imageMenuSection = popover.querySelector('[data-shell-menu="image"]');
   const tableMenuSection = popover.querySelector('[data-shell-menu="table"]');
@@ -93,13 +95,87 @@
     contextTabId=selected.documentId;closeMenu();
     document.getElementById('tab-copy-path').disabled=!selected.documentPath;
     document.getElementById('tab-close-others').disabled=state.tabs.length<=1;
+    document.getElementById('tab-move-group').disabled=!state.tabs.some(item=>item.group && item.group.id!==selected.group?.id);
+    document.getElementById('tab-remove-from-group').hidden=!selected.group;
     menu('tabs',tab.querySelector('.tab-open'),position);
   }
+  function groupMenu(header, position) {
+    const state = api().state();
+    if (state.busy || document.querySelector('dialog[open]') || !state.tabs.some(tab => tab.group?.id === header.dataset.groupId)) return;
+    contextGroupId = header.dataset.groupId;
+    menu('tab-group', header.querySelector('.tab-group-menu'), position);
+  }
   document.getElementById('tabs').addEventListener('contextmenu',event=>{
-    const tab=event.target.closest('.document-tab');if(!tab)return;
-    event.preventDefault();tabMenu(tab,{x:event.clientX,y:event.clientY});
+    const tab=event.target.closest('.document-tab'), group=event.target.closest('.tab-group');
+    if (!tab && !group) return;
+    event.preventDefault();
+    const position = { x:event.clientX, y:event.clientY };
+    if (tab) tabMenu(tab, position);
+    else groupMenu(group, position);
   });
   document.getElementById('tabs').addEventListener('scroll',()=>closeMenu(),{passive:true});
+  function tabLayoutEditor(action) {
+    const { tabs, tabColors } = api().state();
+    const tab = tabs.find(item => item.documentId === contextTabId);
+    const groups = new Map(tabs.filter(item => item.group).map(item => [item.group.id, item.group]));
+    const group = groups.get(contextGroupId);
+    const editing = action === 'edit-group';
+    if (editing ? !group : !tab) return;
+    const naming = editing || action === 'create';
+    const moving = action === 'move-to-group';
+    const name = document.getElementById('tab-layout-name');
+    const destination = document.getElementById('tab-layout-destination');
+    const colors = document.getElementById('tab-layout-colors');
+    const error = document.getElementById('tab-layout-error');
+    tabLayoutAction = { action, id: editing ? group.id : tab.documentId };
+    bindUi(document.getElementById('tab-layout-title'), { 'edit-group':'编辑分组', create:'新建分组', 'move-to-group':'移到已有分组', color:'标签颜色' }[action]);
+    document.getElementById('tab-layout-name-field').hidden = name.disabled = !naming;
+    document.getElementById('tab-layout-group-field').hidden = destination.disabled = !moving;
+    colors.hidden = colors.disabled = moving;
+    name.required = naming;
+    name.value = editing ? group.name : '';
+    destination.replaceChildren(...[...groups.values()].filter(item => item.id !== tab?.group?.id).map(item => new Option(item.name, item.id)));
+    const choices = Object.entries(tabColors);
+    const used = new Set([...groups.values()].map(item => item.color));
+    const initial = editing ? group.color : naming ? (choices.find(([id]) => !used.has(id)) || choices[0])[0] : tab.color || '';
+    if (!naming) choices.unshift(['', '恢复默认']);
+    document.getElementById('tab-layout-swatches').replaceChildren(...choices.map(([id, label]) => {
+      const option = document.createElement('label');
+      option.className = 'tab-color-option';
+      const radio = document.createElement('input');
+      radio.type = 'radio'; radio.name = 'color'; radio.value = id; radio.checked = id === initial;
+      const dot = document.createElement('span');
+      dot.className = 'tab-color-dot'; dot.dataset.tabColor = id; dot.setAttribute('aria-hidden', 'true');
+      option.append(radio, dot, ui(label));
+      return option;
+    }));
+    error.hidden = true;
+    dialog('tab-layout-dialog');
+    (naming ? name : moving ? destination : colors.querySelector('input:checked'))?.focus();
+  }
+  tabLayoutForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const submit = event.submitter || tabLayoutForm.querySelector('[type="submit"]');
+    if (submit.disabled || !tabLayoutAction) return;
+    const form = new FormData(tabLayoutForm);
+    const errorLine = document.getElementById('tab-layout-error');
+    const { action, id } = tabLayoutAction;
+    const data = { action, id, name: form.get('name'), color: form.get('color') || null, groupId: form.get('group') };
+    submit.disabled = true;
+    errorLine.hidden = true;
+    try {
+      if (!await api().changeTabLayout(data)) return;
+      tabLayoutDialog.close();
+      const target = action === 'edit-group' ? document.querySelector(`[data-group-id="${id}"] .tab-group-menu`)
+        : document.querySelector(`[data-document-id="${id}"] .tab-open`)
+          || document.querySelector(`[data-group-id="${data.groupId}"] .tab-group-menu`);
+      target?.scrollIntoView({ block:'nearest', inline:'nearest', container:'nearest' });
+      target?.focus({ preventScroll:true });
+    } catch (error) {
+      errorLine.textContent = error.message;
+      errorLine.hidden = false;
+    } finally { submit.disabled = false; }
+  });
   function readerContextReady() {
     const state = api().state();
     return !state.busy && !state.exporting && !state.preview.running && state.preview.current && app.dataset.mode !== 'source';
@@ -283,10 +359,14 @@
   }
   function fillQuick(query) {
     const list = document.getElementById('quick-results'); list.replaceChildren();
-    const matches = quickItems.filter(item => uiFilename(item).toLowerCase().includes(query.toLowerCase()));
+    const search = query.toLowerCase();
+    const matches = quickItems.filter(item => uiFilename(item).toLowerCase().includes(search) || item.group?.name.toLowerCase().includes(search));
     for (const item of matches) {
       const button = document.createElement('button'), name = document.createElement('strong'), location = document.createElement('span');
-      name.textContent = uiFilename(item); location.textContent = item.untitled?ui("未命名草稿 · 尚未保存到文件"):item.documentPath; button.append(name,location);
+      name.textContent = uiFilename(item);
+      const path = item.untitled ? ui("未命名草稿 · 尚未保存到文件") : item.documentPath;
+      location.textContent = item.group ? `${item.group.name} · ${path}` : path;
+      button.append(name,location);
       button.addEventListener('click', () => { document.getElementById('quick-dialog').close(); void item.open(); }); list.append(button);
     }
     if (!matches.length) { const empty = document.createElement('p'); bindUi(empty, "没有匹配的已打开文件或最近记录。"); list.append(empty); }
@@ -297,6 +377,14 @@
     'tab-close-current':()=>api().closeTabs('current',contextTabId),
     'tab-close-others':()=>api().closeTabs('others',contextTabId),
     'tab-close-all':()=>api().closeTabs('all',contextTabId),
+    'tab-color': () => tabLayoutEditor('color'),
+    'tab-create-group': () => tabLayoutEditor('create'),
+    'tab-move-group': () => tabLayoutEditor('move-to-group'),
+    'tab-remove-from-group': () => api().changeTabLayout({ action:'move-to-group', id:contextTabId, groupId:null }),
+    'tab-group-edit': () => tabLayoutEditor('edit-group'),
+    'tab-group-open': () => api().openInTabGroup(contextGroupId),
+    'tab-group-ungroup': () => api().changeTabLayout({ action:'ungroup', id:contextGroupId }),
+    'tab-group-close': () => api().closeTabs('group', contextGroupId),
     'file-menu':button => menu('file',button), 'view-menu':button => menu('view',button), 'document-menu':button => menu('document',button),
     'reading-menu':button => menu('reading', button),
     'statistics-menu':button => menu('statistics', button),
@@ -362,6 +450,7 @@
   }
   document.addEventListener('click', event => {
     const button = event.target.closest('button');
+    if (button?.matches('.tab-group-menu')) { groupMenu(button.closest('.tab-group')); return; }
     if (button && (imageMenuSection.contains(button) || tableMenuSection.contains(button))) {
       const context = readerContext;
       closeMenu(true);
@@ -370,7 +459,7 @@
     }
     // The document controller may disable the clicked item before this event bubbles.
     // Consume the menu selection even in that state, so the next open doesn't toggle it closed.
-    if (button && popover.contains(button)) closeMenu(Boolean(button.closest('[data-shell-menu="reading"], #document-statistics-panel, #tab-copy-path, #document-copy-path')));
+    if (button && popover.contains(button)) closeMenu(Boolean(button.closest('[data-shell-menu="reading"], #document-statistics-panel, #tab-copy-path, #document-copy-path, #tab-color, #tab-create-group, #tab-move-group, #tab-group-edit')));
     if (!button || button.disabled) { if (!popover.contains(event.target)) closeMenu(); return; }
     if (button.hasAttribute('data-shell-close')) { button.closest('dialog').close(); return; }
     if (button.dataset.exportFormat) { format = button.dataset.exportFormat; syncExportChoices(api().state().document); return; }
@@ -394,10 +483,12 @@
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (appearance === 'system') setAppearance('system'); });
   document.getElementById('quick-query').addEventListener('input', event => fillQuick(event.target.value));
   document.addEventListener('keydown', event => {
-    if (event.key === 'Tab' && !popover.hidden && (readerContext || !popover.querySelector('[data-shell-menu="tabs"]').hidden)) closeMenu(true);
+    if (event.key === 'Tab' && !popover.hidden && (readerContext || popover.querySelector('[data-shell-menu^="tab"]:not([hidden])'))) closeMenu(true);
     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
       const tab = event.target.closest('.document-tab');
       if (tab) { event.preventDefault(); tabMenu(tab); return; }
+      const group = event.target.closest('.tab-group');
+      if (group) { event.preventDefault(); groupMenu(group); return; }
       if (readerMenu(event.target)) { event.preventDefault(); return; }
     }
     if (event.key === 'Escape') {
@@ -458,6 +549,11 @@
         document.getElementById('tab-copy-path').disabled=!selected.documentPath;
         document.getElementById('tab-close-others').disabled=state.tabs.length<=1;
       }
+    }
+    if (!popover.hidden && !popover.querySelector('[data-shell-menu="tab-group"]').hidden) {
+      const anchor = document.querySelector(`[data-group-id="${contextGroupId}"] .tab-group-menu`);
+      if (api().state().busy || !anchor) closeMenu();
+      else { menuButton = anchor; menuButton.setAttribute('aria-expanded', 'true'); }
     }
     sync();
   });

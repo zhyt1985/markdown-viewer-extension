@@ -10,6 +10,7 @@ const { createDiskCache } = require('./disk-cache.cjs');
 const { createAppServices } = require('./app-services.cjs');
 const { createWorkspaces } = require('./workspaces.cjs');
 const { createNavigationHistory } = require('./navigation-history.cjs');
+const { createTabLayout, tabColors } = require('./tab-layout.cjs');
 const { searchWorkspace } = require('./workspace-search.cjs');
 const { readDocument, readDocumentBytes, readDocumentVersion, writeDocument, encode } = require('./document-files.cjs');
 const { documentExtensions, textDocumentExtensions, documentType, isReadOnly, canRenderDocument } = require('./document-types.cjs');
@@ -94,6 +95,7 @@ const summaryScope = (document, summary) => createHash('sha256').update(JSON.str
 const sourcePaths = new Set();
 const documentIds = new Set();
 const documents = new Map();
+const tabLayout = createTabLayout();
 const workspaces = createWorkspaces();
 let exportTask = null;
 let pdfPreview = null;
@@ -107,11 +109,13 @@ let drafts;
 const restoreWarnings = [];
 
 function sessionSnapshot() {
+  tabLayout.sync(documents.keys());
   return { workspaces: workspaces.all().map(item => item.root),
     documents: [...documents.values()].filter(item=>!item.untitled).map(item => ({ source: item.source, resourceRoot: item.resourceRoot,
       workspaceRoot: item.workspaceId ? item.resourceRoot : null,
       ...(item.format?.encoding||item.encoding?{encoding:item.format?.encoding||item.encoding}:{}) })), activeSource: current?.source || null,
-    untitledIds:[...documents.values()].filter(item=>item.untitled).map(item=>item.documentId),activeDocumentId:current?.documentId||null };
+    untitledIds:[...documents.values()].filter(item=>item.untitled).map(item=>item.documentId),activeDocumentId:current?.documentId||null,
+    tabLayout: tabLayout.snapshot() };
 }
 async function saveSession(result) {
   try { await navigation.save(sessionSnapshot()); }
@@ -336,8 +340,12 @@ function descriptor(document, token = document.token) {
 }
 
 function tabs() {
-  return [...documents].map(([documentId, document]) => ({ documentId, filename: document.untitled?document.title:path.basename(document.source),untitled:Boolean(document.untitled),
-    documentPath: document.source||'', workspaceId: document.workspaceId || null, dirty: Boolean(document.dirty), external: Boolean(document.external) }));
+  tabLayout.sync(documents.keys());
+  return tabLayout.list().map(({ id: documentId, color, group }) => {
+    const document = documents.get(documentId);
+    return { documentId, color, group, filename: document.untitled?document.title:path.basename(document.source),untitled:Boolean(document.untitled),
+      documentPath: document.source||'', workspaceId: document.workspaceId || null, dirty: Boolean(document.dirty), external: Boolean(document.external) };
+  });
 }
 async function prepareDocument(source, scope = {}) {
   const requested = path.resolve(source);
@@ -353,7 +361,7 @@ async function prepareDocument(source, scope = {}) {
     ...type, documentId: createHash('sha256').update(process.platform === 'win32' ? source.toLowerCase() : source).digest('hex'),
     ...(scope.encoding||scope.format?.encoding?{encoding:scope.encoding||scope.format.encoding}:{}) };
 }
-async function activateDocument(document, remember = true, discard = false) {
+async function activateDocument(document, remember = true, discard = false, revealGroup = true) {
   const existing = documents.get(document.documentId);
   if (document.workspaceId) {
     if (existing?.dirty && !discard) workspaces.describe(document.workspaceId);
@@ -380,6 +388,7 @@ async function activateDocument(document, remember = true, discard = false) {
   }
   diagramWorker.cancelOwner(window.webContents.id, 'Document changed');
   htmlPreview.close();
+  if (revealGroup && current?.documentId !== document.documentId) tabLayout.reveal(document.documentId);
   if (current) grants.delete(current.token);
   current = { ...checked, ...content, resourceFolders: existing?.resourceFolders || [], token: randomUUID(),
     documentVersion: imageBytes ? content.diskVersion : createHash('sha256').update(content.markdown).digest('hex') };
@@ -544,6 +553,7 @@ if(ownsInstance)app.whenReady().then(async () => {
     if (active) {
       try { await activateDocument(active, false); } catch (error) { restoreWarnings.push(ui("活动文档未加载：{0}", error.message)); }
     }
+    tabLayout.restore(saved.tabLayout, documents.keys());
   } catch (error) {
     restoreWarnings.push(ui("会话未恢复：{0}", error.message));
     await restoreDrafts();
@@ -584,7 +594,7 @@ if(ownsInstance)app.whenReady().then(async () => {
   }
   ipcMain.handle('desktop:session', event => {
     assertSender(event);
-    return { workspaces: workspaces.all().map(({ id, name }) => ({ id, name })), tabs: tabs(),
+    return { workspaces: workspaces.all().map(({ id, name }) => ({ id, name })), tabs: tabs(), tabColors,
       selected: current ? { ...descriptor(current), tabs: tabs() } : null, warnings: restoreWarnings };
   });
   ipcMain.handle('desktop:recent-list', event => { assertSender(event); return navigation.list(); });
@@ -768,8 +778,9 @@ if(ownsInstance)app.whenReady().then(async () => {
     assertSender(event);
     return ENCODINGS;
   });
-  ipcMain.handle('desktop:open', (event, encoding) => exclusive(event, async () => {
+  ipcMain.handle('desktop:open', (event, encoding, groupId) => exclusive(event, async () => {
     if (encoding !== undefined && !validEncoding(encoding)) throw Error('Unsupported document encoding');
+    if (groupId !== undefined) tabLayout.groupMembers(groupId);
     const result = await dialog.showOpenDialog(window, {
       properties: encoding ? ['openFile'] : ['openFile', 'multiSelections'],
       filters: [{ name: ui("支持的文档"), extensions: encoding ? textDocumentExtensions : documentExtensions }],
@@ -785,11 +796,17 @@ if(ownsInstance)app.whenReady().then(async () => {
     if (encoding && existing?.dirty && (existing.format.encoding || 'utf-8') !== encoding) {
       throw Error(ui("该文件有未保存的修改。请先保存、另存为或关闭该文件，再按其他编码打开。"));
     }
+    const newIds = selected.filter(document => !documents.has(document.documentId)).map(document => document.documentId);
     const active = await activateDocument(encoding ? { ...(existing || first), encoding } : first);
     for (const document of selected.slice(1)) {
       if (!documents.has(document.documentId)) documents.set(document.documentId, document);
       documentIds.add(document.documentId); sourcePaths.add(document.source.toLowerCase());
       navigation.touch(documents.get(document.documentId));
+    }
+    if (groupId !== undefined) {
+      tabLayout.sync(documents.keys());
+      for (const id of newIds) tabLayout.apply({ action: 'move-to-group', id, groupId });
+      tabLayout.reveal(first.documentId);
     }
     return { ...active, tabs: tabs() };
   }));
@@ -1038,9 +1055,9 @@ if(ownsInstance)app.whenReady().then(async () => {
     if (documents.size >= 32 && !documents.has(document.documentId)) throw Error('At most 32 documents can be open');
     return { ...await activateDocument(document), workspaces: workspaces.all().map(({ id, name }) => ({ id, name })) };
   }));
-  ipcMain.handle('desktop:activate', (event, id) => exclusive(event, async () => {
+  ipcMain.handle('desktop:activate', (event, id, keepGroupCollapsed) => exclusive(event, async () => {
     if (!documents.has(id)) throw Error('Document is not open');
-    return activateDocument(documents.get(id));
+    return activateDocument(documents.get(id), true, false, keepGroupCollapsed !== true);
   }));
   ipcMain.handle('desktop:copy-document-path', (event, id) => {
     assertSender(event);
@@ -1105,9 +1122,10 @@ if(ownsInstance)app.whenReady().then(async () => {
     return {markdown,root:directory,scope:summaryScope(selected,summary),documentId:selected.documentId};
   });
   async function closeTabs(mode,id) {
-    if(!['current','others','all'].includes(mode))throw Error('Invalid tab close operation');
-    if (!documents.has(id)) throw Error('Document is not open');
-    const ids=[...documents.keys()].filter(item=>mode==='all'||(mode==='others'?item!==id:item===id));
+    if(!['current','others','all','group'].includes(mode))throw Error('Invalid tab close operation');
+    if (mode !== 'group' && !documents.has(id)) throw Error('Document is not open');
+    const ids = mode === 'group' ? tabLayout.groupMembers(id)
+      : [...documents.keys()].filter(item=>mode==='all'||(mode==='others'?item!==id:item===id));
     // Confirm the complete set before removing any tab, including clean tabs.
     if (!await confirmDiscard(ids)) return { canceled: true, tabs: tabs(), activeId: current?.documentId || null };
     await drafts.remove(ids);
@@ -1116,11 +1134,17 @@ if(ownsInstance)app.whenReady().then(async () => {
       await annotations.remove(untitled);
       await stateStore.update('remove',untitled.map(item=>`reading:${item}`));
     }
+    const next = tabLayout.nextAfterClose(current?.documentId, ids);
     for(const item of ids)closeDocument(item);
-    return { tabs: tabs(), activeId: current?.documentId || null };
+    return { tabs: tabs(), activeId: current?.documentId || null, ...next };
   }
   ipcMain.handle('desktop:close-tab', (event, id) => exclusive(event,()=>closeTabs('current',id)));
   ipcMain.handle('desktop:close-tabs', (event, payload) => exclusive(event,()=>closeTabs(payload?.mode,payload?.documentId)));
+  ipcMain.handle('desktop:tab-layout', (event, payload) => exclusive(event, () => {
+    tabLayout.sync(documents.keys());
+    try { tabLayout.apply(payload); } catch (error) { return { layoutError: ui(error.message) }; }
+    return { tabs: tabs(), activeId: current?.documentId || null };
+  }));
   ipcMain.handle('desktop:draft', (event, payload) => exclusive(event, async () => {
     if (!current || payload?.documentId !== current.documentId || payload.revision !== current.revision) throw Error('Stale editor request');
     if (isReadOnly(current)) throw Error(ui("此文件以只读方式打开"));
@@ -1194,6 +1218,7 @@ if(ownsInstance)app.whenReady().then(async () => {
     try { await drafts.remove([source.documentId]); } catch (error) {
       persistenceWarning = [persistenceWarning,ui("副本已保存，旧草稿清理失败：{0}", error.message)].filter(Boolean).join('\n');
     }
+    tabLayout.rename(source.documentId, replacement.documentId);
     closeDocument(source.documentId);
     return { ...selected, tabs: tabs(), saved: true, previousDocumentId:source.documentId, persistenceWarning };
   }));

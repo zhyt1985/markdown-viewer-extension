@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 // No raw IPC, arbitrary path reads, shell access, or caller-supplied output paths.
 contextBridge.exposeInMainWorld('desktop', {
   open: () => ipcRenderer.invoke('desktop:open'),
+  openInTabGroup: id => ipcRenderer.invoke('desktop:open', undefined, id),
   encodings: () => ipcRenderer.invoke('desktop:encodings'),
   openWithEncoding: encoding => ipcRenderer.invoke('desktop:open', encoding),
   newDocument: () => ipcRenderer.invoke('desktop:new'),
@@ -55,12 +56,13 @@ contextBridge.exposeInMainWorld('desktop', {
     ipcRenderer.on('desktop:search-progress', listener);
     return () => ipcRenderer.removeListener('desktop:search-progress', listener);
   },
-  activate: id => ipcRenderer.invoke('desktop:activate', id),
+  activate: (id, keepGroupCollapsed) => ipcRenderer.invoke('desktop:activate', id, keepGroupCollapsed),
   copyDocumentPath: id => ipcRenderer.invoke('desktop:copy-document-path', id),
   openLocalLink: payload => ipcRenderer.invoke('desktop:local-link',payload),
   summaryIndex: payload => ipcRenderer.invoke('desktop:summary-index',payload),
   closeTab: id => ipcRenderer.invoke('desktop:close-tab', id),
   closeTabs: payload => ipcRenderer.invoke('desktop:close-tabs',payload),
+  changeTabLayout: payload => ipcRenderer.invoke('desktop:tab-layout', payload),
   updateDraft: payload => ipcRenderer.invoke('desktop:draft', payload),
   save: payload => ipcRenderer.invoke('desktop:save', payload),
   reload: id => ipcRenderer.invoke('desktop:reload', id),
