@@ -4,7 +4,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { launchDesktop, openFile, openWorkspace } from './ui-helpers.js';
+import { showFiles, launchDesktop, openFile, openWorkspace } from './ui-helpers.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const require = createRequire(new URL('../package.json', import.meta.url));
@@ -83,6 +83,7 @@ test('standalone image files open offline, zoom and restore through the desktop 
 
     await t.test('SVG from a workspace stays an image and switching invalidates the previous image URL', async () => {
       await pick(workspace, openWorkspace);
+      await showFiles(page);
       await page.locator('.tree-file[data-name="矢量.svg"]').click();
       await ready('矢量.svg');
       assert.equal(await dimensions(), '1600 × 800 px');
@@ -101,10 +102,12 @@ test('standalone image files open offline, zoom and restore through the desktop 
     });
 
     await t.test('a damaged image reports failure and Markdown still opens with its editor available', async () => {
+      await showFiles(page);
       await page.locator('.tree-file[data-name="损坏.png"]').click();
       await ready('损坏.png', false);
       assert.match(await page.locator('#operation-status').innerText(), /图片无法加载：损坏\.png/);
       assert.equal(await image().count(), 0);
+      await showFiles(page);
       await page.locator('.tree-file[data-name="文档.md"]').click();
       await ready('文档.md');
       assert.equal(await page.locator('#image-file-view').isHidden(), true);

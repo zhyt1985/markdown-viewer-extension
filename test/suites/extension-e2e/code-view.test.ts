@@ -227,13 +227,13 @@ describe('installed Chrome extension — code view frame & source toggle', { ski
       sourceView: string | undefined;
     }>(page, TOOLBAR_STATE_JS);
 
-    // The card asks for the reading measure; the docked TOC leaves less room,
-    // so the rendered width is the measure capped by the reading area.
+    // The reading surface keeps its layout cap. The standard card uses a
+    // 760px measure and leaves an 18px gutter on either side in small windows.
     assert.equal(rendered.cardMaxWidth, `${READING_MAX_WIDTH}px`, 'markdown keeps the reading measure');
     assert.equal(
       rendered.cardWidth,
-      Math.min(READING_MAX_WIDTH, rendered.readingAreaWidth ?? 0),
-      'the card fills the reading measure without overflowing the reading area',
+      Math.min(760, (rendered.readingAreaWidth ?? 0) - 36),
+      'the standard card fits the reading area and preserves both gutters',
     );
     assert.equal(rendered.layoutVisible, true, 'the width control is available while reading');
     assert.equal(rendered.sourceToggleVisible, true, 'markdown offers the source toggle');
@@ -328,7 +328,15 @@ describe('installed Chrome extension — code view frame & source toggle', { ski
     assert.equal(txtState.sourceView, '1', 'the .txt renders on the source surface');
     assert.equal(txtState.sourceToggleVisible, false, 'a code file has no source toggle');
 
+    const find = txtFrame.locator('#reader-source-tools input');
+    await find.fill('plain text');
+    await find.press('Enter');
+    assert.equal(await txtFrame.locator('.reader-source-match').count(), 1);
+    await find.press('Escape');
+    assert.equal(await txtFrame.locator('.reader-source-match').count(), 0);
+
     const mdFrame = await openFile('README.md');
+    await txtFrame.locator('#reader-source-tools').waitFor({state:'hidden'});
     const mdState = await evalJs<{ sourceToggleVisible: boolean; sourceToggleTitle: string | null; sourceView: string | undefined }>(
       mdFrame,
       TOOLBAR_STATE_JS,

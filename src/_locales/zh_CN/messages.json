@@ -283,7 +283,7 @@
     "description": "Status text when file access is disabled"
   },
   "file_access_disabled_desc_short": {
-    "message": "要查看本地文件，请访问",
+    "message": "直接访问 file:// 链接需授权。仍可选择文件或拖放打开。请前往",
     "description": "Short description prefix for file access warning"
   },
   "file_access_disabled_suffix": {
@@ -957,6 +957,18 @@
   "workspace_select_file": {
     "message": "选择文件以预览",
     "description": "Placeholder text when no file is selected"
+  },
+  "workspace_open_documents": {
+    "message": "打开的文档",
+    "description": "Accessible name for the workspace control"
+  },
+  "workspace_document_preview": {
+    "message": "文档预览",
+    "description": "Accessible name for the workspace control"
+  },
+  "workspace_panel_width": {
+    "message": "文件面板宽度",
+    "description": "Accessible name for the workspace control"
   },
   "workspace_title": {
     "message": "工作区",

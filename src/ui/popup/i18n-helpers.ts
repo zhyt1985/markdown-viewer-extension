@@ -35,6 +35,7 @@ export const getUiLocale = (): string => {
  * Elements with data-i18n-attr attribute will have specified attributes set
  */
 export const applyI18nText = (): void => {
+  document.documentElement.lang = getUiLocale();
   // Handle text content
   const elements = document.querySelectorAll<HTMLElement>('[data-i18n]');
   elements.forEach((element) => {

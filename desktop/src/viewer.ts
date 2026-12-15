@@ -15,6 +15,7 @@ import { documentThemeCandidates, documentThemeScheme, hasDocumentThemeChanged, 
 import { buildPrintCss } from '../../src/ui/print-utils';
 import { LAYOUT_MAX_WIDTHS } from '../../src/ui/layout-presets';
 import { clearRenderDiagnostics, getRenderDiagnostics } from '../../src/core/render-diagnostics';
+import { resourceIssues } from '../../src/core/resource-issues';
 import { clearDiagramExports, getDiagramExport } from '../../src/ui/diagram-export-registry';
 import { keepDiagramScroll, mermaidFigureNotes, refreshMermaidFigures } from '../../src/ui/mermaid-figures';
 import { describeMermaidAppearance, openMermaidAppearanceDialog } from '../../src/ui/mermaid-appearance-controls';
@@ -872,6 +873,15 @@ const viewer = {
   },
   locales: () => i18n.locales,
   diagnostics: getRenderDiagnostics,
+  resourceIssues() {
+    const issues = resourceIssues(document.getElementById('markdown-content')!, label => ui('图片无法加载：{0}', label), getRenderDiagnostics());
+    return issues.map(issue => {
+      if (!issue.label.startsWith('documd://viewer/read-file?')) return issue;
+      const url = new URL(issue.label);
+      const label = url.searchParams.get('relative') || url.searchParams.get('path') || ui('本地资源');
+      return { ...issue, label, message:issue.message.replace(issue.label, label) };
+    });
+  },
   async renderDocx(selected: DocumentInput) {
     if (location.hostname !== 'export') throw new Error('DOCX generation requires the export host');
     input = selected; download = null; clearRenderDiagnostics();
@@ -898,7 +908,7 @@ const viewer = {
       exportAssets = await inspectDocumentAssets(document.getElementById('markdown-content')!);
       return { assets: exportAssets.map(asset => asset.entry) };
     }
-    await Promise.all(Array.from(document.querySelectorAll<HTMLImageElement>('#markdown-content img')).map(async image => {
+    const imageChecks = await Promise.allSettled(Array.from(document.querySelectorAll<HTMLImageElement>('#markdown-content img')).map(async image => {
       try {
         await image.decode();
         if (!image.naturalWidth) throw new Error('Export image did not load');
@@ -907,6 +917,10 @@ const viewer = {
         throw error;
       }
     }));
+    const issues = viewer.resourceIssues();
+    if (issues.length) return { issues };
+    const failedImage = imageChecks.find(result => result.status === 'rejected');
+    if (failedImage) throw failedImage.reason;
     if (getRenderDiagnostics().length) throw new Error(`Render diagnostics: ${JSON.stringify(getRenderDiagnostics())}`);
     if (selected.format === 'png') return { png: await layoutDocumentPng() };
     if (selected.format === 'html') {
@@ -924,6 +938,8 @@ const viewer = {
       return {};
     }
     const result = await viewer.renderDocx(selected);
+    const exportIssues = viewer.resourceIssues();
+    if (exportIssues.length) return { issues:exportIssues };
     if (getRenderDiagnostics().length) throw new Error(`Export diagnostics: ${JSON.stringify(getRenderDiagnostics())}`);
     return result;
   },

@@ -6,6 +6,7 @@
 import { getFilenameFromURL, getDocumentFilename, toMarkdownFilename } from '../../../../src/core/document-utils';
 import { deliverFile } from '../../../../src/utils/file-download';
 import { applyZoom as applyZoomCore, exportEpubFlow, exportHtmlFlow } from '../../../../src/core/viewer/viewer-host';
+import { exportReporter, installExportDialog } from './export-dialog';
 import { createExportMenu } from '../../../../src/ui/export-menu';
 import { showActionMenu } from '../../../../src/ui/action-menu';
 import { printElement, isPrintAvailable, PRINT_BLOCKED_BY_SANDBOX } from '../../../../src/ui/print-utils';
@@ -128,6 +129,7 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
     if (!downloadBtn || downloadBtn.disabled) {
       return;
     }
+    const report = exportReporter('Word', snapshot?.filename ?? getDocumentFilename());
 
     // Request downloads permission only for remote files (local files use <a download> fallback)
     if (!window.location.protocol.startsWith('file')) {
@@ -171,6 +173,7 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
         throw new Error(result.error || exportErrorFallback);
       }
 
+      report();
       downloadBtn.innerHTML = originalContent;
       downloadBtn.disabled = false;
       downloadBtn.classList.remove('downloading');
@@ -184,7 +187,7 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
         const alertDetail = errorMessage ? `: ${errorMessage}` : '';
         const alertMessage = translate('docx_export_failed_alert', [alertDetail])
           || `Export failed${alertDetail}`;
-        alert(alertMessage);
+        report(alertMessage);
       }
 
       const originalContent = downloadBtn.getAttribute('data-original-content') || `
@@ -204,6 +207,7 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
     if (!downloadBtn || downloadBtn.disabled) {
       return;
     }
+    const report = exportReporter('HTML', snapshot?.filename ?? getDocumentFilename());
 
     const page = snapshot ? snapshot.container : document.getElementById('markdown-page');
     if (!page) {
@@ -249,6 +253,7 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
             (progressCircle as SVGCircleElement).style.strokeDashoffset = String(offset);
           }
         },
+        onSuccess: () => report(),
         onError: (error) => {
           exportError = error;
         },
@@ -259,7 +264,7 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      alert(`Export HTML failed: ${message}`);
+      report(message || 'HTML');
     } finally {
       const fallbackIcon = `
         <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
@@ -278,6 +283,7 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
     if (!downloadBtn || downloadBtn.disabled) {
       return;
     }
+    const report = exportReporter('EPUB', snapshot?.filename ?? getDocumentFilename());
 
     if (!window.location.protocol.startsWith('file')) {
       try {
@@ -322,6 +328,7 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
             (progressCircle as SVGCircleElement).style.strokeDashoffset = String(offset);
           }
         },
+        onSuccess: () => report(),
         onError: (error) => {
           exportError = error;
         },
@@ -332,7 +339,7 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      alert(`Export EPUB failed: ${message}`);
+      report(message || 'EPUB');
     } finally {
       const fallbackIcon = `
         <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor">
@@ -346,8 +353,9 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
     }
   }
 
-  const exportMenu = createExportMenu({
+  const exportActions = {
     translate,
+    menuClassName: 'reader-quick-export',
     onExportDocx: () => withThemeExport(exportDocxFromToolbar),
     onExportEpub: () => withThemeExport(exportEpubFromToolbar, true),
     onExportHtml: () => withThemeExport(exportHtmlFromToolbar, true),
@@ -355,7 +363,8 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
     onPrint: () => withThemeExport(triggerPrint, true),
     getThemeLabel: options.themeLabel,
     getPrintDisabledTitle: () => isPrintAvailable() ? null : translate('toolbar_print_disabled_title'),
-  });
+  };
+  const exportMenu = createExportMenu(exportActions);
 
   async function withThemeExport(run: (snapshot?: ToolbarExportSnapshot) => Promise<void>, snapshotDom = false) {
     const snapshot = await options.beginThemeExport?.(snapshotDom);
@@ -519,6 +528,12 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
     // Click zoom level to reset to 100%
     if (zoomLevelSpan) {
       zoomLevelSpan.style.cursor = 'pointer';
+      zoomLevelSpan.tabIndex = 0;
+      zoomLevelSpan.setAttribute('role', 'button');
+      zoomLevelSpan.setAttribute('aria-label', '100%');
+      zoomLevelSpan.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); zoomLevelSpan.click(); }
+      });
       zoomLevelSpan.addEventListener('click', () => {
         applyZoom(100);
       });
@@ -551,6 +566,7 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
         }
         currentLayout = layout;
         pageDiv.style.maxWidth = config.maxWidth;
+        pageDiv.dataset.readingWidth = layout;
         layoutBtn.innerHTML = config.icon;
         layoutBtn.title = config.title;
         
@@ -642,6 +658,7 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
 
     const downloadBtn = document.getElementById('download-btn') as HTMLButtonElement | null;
     if (downloadBtn) {
+      installExportDialog(downloadBtn, () => getSaveTarget?.().filename ?? getFilenameFromURL(), exportActions);
       downloadBtn.addEventListener('click', () => {
         exportMenu.showAtAnchor(downloadBtn);
       });
@@ -910,7 +927,7 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
     setTitle('toggle-toc-btn', translate('toolbar_toggle_toc_title'));
     setTitle('zoom-out-btn', translate('toolbar_zoom_out_title'));
     setTitle('zoom-in-btn', translate('toolbar_zoom_in_title'));
-    setTitle('download-btn', translate('toolbar_download_title'));
+    if (!document.getElementById('export-details-btn')) setTitle('download-btn', translate('toolbar_download_title'));
     setTitle('book-export-btn', translate('book_export_title'));
 
     const layoutBtnEl = document.getElementById('layout-toggle-btn');
@@ -955,7 +972,7 @@ export function createToolbarManager(options: ToolbarManagerOptions): ToolbarMan
 
     btn.innerHTML = state.sourceMode ? previewIcon : sourceIcon;
     btn.title = state.sourceMode ? 'Preview Mode' : 'Source Mode';
-    btn.setAttribute('aria-label', btn.title);
+    btn.setAttribute('aria-label', (state.sourceMode ? btn.dataset.preview : btn.dataset.source) || btn.title);
     btn.setAttribute('aria-pressed', String(state.sourceMode));
 
     // Source view and remark mode are mutually exclusive: entering source mode

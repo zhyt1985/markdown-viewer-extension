@@ -4,7 +4,7 @@ import '../webview/index';
 import { fileTypeFromBuffer } from 'file-type';
 import { getWebExtensionApi } from '../../../src/utils/platform-info';
 import Localization, { DEFAULT_SETTING_LOCALE } from '../../../src/utils/localization';
-import { applyI18nText } from '../../../src/ui/popup/i18n-helpers';
+import { getUiLocale, applyI18nText } from '../../../src/ui/popup/i18n-helpers';
 import { ALL_SUPPORTED_EXTENSIONS } from '../../../src/types/formats';
 import { chevronRight, chevronDown, folderClosed, folderOpen, folderPlus, searchIcon, fileSearchIcon, textSearchIcon, arrowLeft, arrowRight, getFileIcon } from './file-icons';
 import { rewriteHtmlForPreview, type HtmlPreviewRewriteResult } from './html-preview-rewrite';
@@ -65,7 +65,7 @@ const $sidebarSearch = document.getElementById('sidebar-search')!;
 const $searchModeToggle = document.getElementById('search-mode-toggle')!;
 const $fileSearchInput = document.getElementById('file-search-input') as HTMLInputElement;
 const $previewEmpty = document.getElementById('preview-empty')!;
-const $previewFrame = document.getElementById('preview-frame') as HTMLIFrameElement;
+let $previewFrame = document.getElementById('preview-frame') as HTMLIFrameElement;
 const $previewEmptyText = $previewEmpty.querySelector('p');
 const $recentWorkspaces = document.getElementById('recent-workspaces')!;
 const $recentList = document.getElementById('recent-list')!;
@@ -108,22 +108,70 @@ const previewFrameBridge = createViewerIframeHostBridge((message) => {
   postToPreviewFrame(message);
 });
 
+const drawer = document.getElementById('workspace-drawer') as HTMLDialogElement;
+const browse = document.getElementById('browse-workspace')!;
+const findFile = document.getElementById('find-file')!;
+const tabs = document.getElementById('workspace-tabs')!;
+const openPaths = new Set<string>();
+const pathLabel = document.getElementById('workspace-path')!;
+document.getElementById('browse-icon')!.innerHTML = folderClosed;
+findFile.innerHTML = searchIcon;
+
+function showDrawer(search = false): void {
+  if (!drawer.open) drawer.showModal();
+  browse.setAttribute('aria-expanded', 'true');
+  updateResizeHandlePosition();
+  if (search) openSearch();
+  else ($fileTree.querySelector<HTMLElement>('.active') ?? $fileTree.querySelector<HTMLElement>('button') ?? $changeBtn).focus();
+}
+
+browse.addEventListener('click', () => showDrawer());
+findFile.addEventListener('click', () => showDrawer(true));
+document.getElementById('close-workspace')!.addEventListener('click', () => drawer.close());
+drawer.addEventListener('close', () => {
+  browse.setAttribute('aria-expanded', 'false');
+  if (document.activeElement === document.body) browse.focus();
+});
+drawer.addEventListener('click', event => {
+  const rect = drawer.getBoundingClientRect();
+  if (event.target === drawer && (event.clientX < rect.left || event.clientX > rect.right)) drawer.close();
+});
+$fileTree.addEventListener('keydown', event => {
+  const items = Array.from($fileTree.querySelectorAll('button'));
+  const index = items.indexOf(event.target as HTMLButtonElement);
+  if (index < 0) return;
+  const expanded = items[index].getAttribute('aria-expanded');
+  if ((event.key === 'ArrowLeft' && expanded === 'true') || (event.key === 'ArrowRight' && expanded === 'false')) {
+    event.preventDefault();
+    items[index].click();
+    return;
+  }
+  const next: Record<string, number> = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: items.length - 1 };
+  if (Object.prototype.hasOwnProperty.call(next, event.key)) {
+    event.preventDefault();
+    items[next[event.key]]?.focus();
+  }
+});
+
 function updateResizeHandlePosition(): void {
-  const workspaceWidth = $workspace.clientWidth;
+  const workspaceWidth = drawer.clientWidth;
   const sidebarWidth = $sidebar.offsetWidth;
   const handleWidth = $resizeHandle.offsetWidth || 4;
   if (workspaceWidth <= 0 || sidebarWidth <= 0) {
     return;
   }
 
-  const seamX = swapPanelSide ? sidebarWidth : workspaceWidth - sidebarWidth;
+  $resizeHandle.setAttribute('aria-valuenow', String(sidebarWidth));
+  $resizeHandle.setAttribute('aria-valuemin', String(MIN_SIDEBAR_WIDTH));
+  $resizeHandle.setAttribute('aria-valuemax', String(constrainSidebarWidth(MAX_SIDEBAR_WIDTH)));
+  const seamX = swapPanelSide ? 0 : sidebarWidth;
   const handleLeft = Math.max(0, Math.min(workspaceWidth - handleWidth, seamX - handleWidth / 2));
   $resizeHandle.style.left = `${handleLeft}px`;
 }
 
 function applyWorkspacePanelSide(swapped: boolean): void {
   swapPanelSide = swapped;
-  $workspace.classList.toggle('sidebar-left', swapped);
+  $workspace.classList.toggle('sidebar-right', swapped);
   updateResizeHandlePosition();
 }
 
@@ -144,7 +192,7 @@ const MIN_SIDEBAR_WIDTH = 160;
 const MAX_SIDEBAR_WIDTH = 560;
 
 function constrainSidebarWidth(width: number): number {
-  const maxWidth = Math.min(window.innerWidth * 0.5, MAX_SIDEBAR_WIDTH);
+  const maxWidth = Math.min(window.innerWidth - 28, MAX_SIDEBAR_WIDTH);
   return Math.max(MIN_SIDEBAR_WIDTH, Math.min(maxWidth, width));
 }
 
@@ -238,6 +286,17 @@ function ensureViewerFrameReady(): Promise<void> {
   // is (re)asserted below, because the fast path may only be taken when the
   // previous owner was the viewer too.
   const paneWasViewer = previewMode === 'viewer';
+  if (!paneWasViewer) {
+    // A pending sandbox navigation can still commit after assigning the viewer
+    // URL. Give the viewer its own browsing context across this boundary.
+    const viewer = $previewFrame.cloneNode(false) as HTMLIFrameElement;
+    viewer.removeAttribute('src');
+    $previewFrame.replaceWith(viewer);
+    $previewFrame = viewer;
+    pendingHtmlPreview = null;
+    htmlPreviewRewrite?.revoke();
+    htmlPreviewRewrite = null;
+  }
   previewMode = 'viewer';
   tracePane('viewer.ready.begin', {
     id: previewRequestId,
@@ -411,6 +470,15 @@ void (async () => {
   updateResizeHandlePosition();
 })();
 
+$resizeHandle.addEventListener('keydown', event => {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  event.preventDefault();
+  const step = (event.key === 'ArrowLeft' ? -16 : 16) * (swapPanelSide ? -1 : 1);
+  $sidebar.style.width = `${constrainSidebarWidth($sidebar.offsetWidth + step)}px`;
+  updateResizeHandlePosition();
+  void setStoredSidebarWidth($sidebar.offsetWidth);
+});
+
 $resizeHandle.addEventListener('mousedown', (e: MouseEvent) => {
   e.preventDefault();
   $resizeHandle.classList.add('active');
@@ -420,7 +488,7 @@ $resizeHandle.addEventListener('mousedown', (e: MouseEvent) => {
 
   const onMouseMove = (e: MouseEvent) => {
     const deltaX = e.clientX - startX;
-    const newWidth = swapPanelSide ? startWidth + deltaX : startWidth - deltaX;
+    const newWidth = swapPanelSide ? startWidth - deltaX : startWidth + deltaX;
     const constrained = constrainSidebarWidth(newWidth);
     $sidebar.style.width = `${constrained}px`;
     updateResizeHandlePosition();
@@ -861,7 +929,8 @@ function renderContentSearchResults(container: HTMLElement): void {
   }
 
   for (const result of contentSearchResults) {
-    const item = document.createElement('div');
+    const item = document.createElement('button');
+    item.title = result.node.path;
     item.className = 'search-result-item';
 
     const title = document.createElement('div');
@@ -914,7 +983,8 @@ function renderTree(nodes: TreeNode[], container: HTMLElement, depth = 0, forceV
 
     visibleCount += 1;
 
-    const item = document.createElement('div');
+    const item = document.createElement('button');
+    item.title = node.path;
     item.className = 'tree-item';
     item.style.paddingLeft = `${14 + depth * 16}px`;
 
@@ -927,6 +997,7 @@ function renderTree(nodes: TreeNode[], container: HTMLElement, depth = 0, forceV
 
     if (node.kind === 'directory') {
       const isOpen = expandedPaths.has(node.path);
+      item.setAttribute('aria-expanded', String(isOpen));
       const chevronEl = document.createElement('span');
       chevronEl.className = 'tree-chevron';
       chevronEl.innerHTML = isOpen ? chevronDown : chevronRight;
@@ -979,6 +1050,7 @@ function renderTree(nodes: TreeNode[], container: HTMLElement, depth = 0, forceV
       container.appendChild(item);
 
       if (activeFilePath === node.path) {
+        item.setAttribute('aria-current', 'page');
         item.classList.add('active');
       }
 
@@ -995,6 +1067,7 @@ function renderTree(nodes: TreeNode[], container: HTMLElement, depth = 0, forceV
 }
 
 function renderTreeView(): void {
+  const focusedPath = $fileTree.contains(document.activeElement) ? (document.activeElement as HTMLElement).title : '';
   $fileTree.innerHTML = '';
 
   if (currentSearchMode === 'content') {
@@ -1004,6 +1077,7 @@ function renderTreeView(): void {
 
   const visibleCount = renderTree(workspaceTree, $fileTree, 0);
 
+  if (focusedPath) $fileTree.querySelector<HTMLElement>(`button[title="${CSS.escape(focusedPath)}"]`)?.focus();
   if (visibleCount === 0 && currentSearchQuery) {
     const empty = document.createElement('div');
     empty.className = 'tree-empty';
@@ -1039,11 +1113,13 @@ function clearSearch(closePanel = false): void {
 
   if (closePanel) {
     $sidebarSearch.classList.add('hidden');
+    $toggleSearchBtn.setAttribute('aria-expanded', 'false');
   }
 }
 
 function openSearch(): void {
   $sidebarSearch.classList.remove('hidden');
+  $toggleSearchBtn.setAttribute('aria-expanded', 'true');
   updateSearchUI();
   $fileSearchInput.focus();
   $fileSearchInput.select();
@@ -1233,6 +1309,7 @@ async function openHtmlPreview(file: File, _name: string): Promise<void> {
   // 执行 deck 脚本,顶层 const/let 重复声明直接 SyntaxError。重载 = 全新
   // 文档,与浏览器原生打开文件语义一致。加载完成后 READY 会取
   // pendingHtmlPreview 投递内容。
+  $workspace.classList.remove('reader-focus');
   $previewFrame.src = `${HTML_PREVIEW_SANDBOX_URL}?t=${Date.now()}`;
 }
 
@@ -1288,10 +1365,13 @@ function syncDocumentWithConfirmation(input: ViewerIframeDocumentSyncInput): voi
   }, DOCUMENT_RENDER_CONFIRM_TIMEOUT_MS);
 }
 
-async function sendToViewer(content: string, filename: string, codeView = false, targetLine?: number, workspaceFilePath?: string) {
+async function sendToViewer(content: string, filename: string, codeView = false, targetLine?: number, workspaceFilePath?: string, focusPreview = true) {
   tracePane('send', { key: workspaceFilePath || filename, name: filename, bytes: content.length });
+  if (workspaceFilePath && activeFilePath !== workspaceFilePath) return;
   await ensureViewerFrameReady();
 
+  if (workspaceFilePath && activeFilePath !== workspaceFilePath) return;
+  if (focusPreview && !drawer.open && workspaceFilePath) $previewFrame.focus({ preventScroll: true });
   const nextWorkspaceFilePath = workspaceFilePath || '';
   syncDocumentWithConfirmation({
     documentKey: nextWorkspaceFilePath || filename,
@@ -1313,11 +1393,114 @@ async function postHostUiToViewer(): Promise<void> {
   syncWorkspaceHistoryUiToViewer();
 }
 
-async function openFile(fileHandle: FileSystemFileHandle, options?: { targetLine?: number }) {
-  const file = await fileHandle.getFile();
+function resetWorkspacePreview(): void {
+  ++previewRequestId;
+  confirmPendingDocumentSync();
+  pendingHtmlPreview = null;
+  htmlPreviewRewrite?.revoke();
+  htmlPreviewRewrite = null;
+  resetPreviewFrameState();
+  $previewFrame.src = 'about:blank';
+  $previewFrame.style.display = 'none';
+  $previewEmpty.style.display = '';
+  if ($previewEmptyText) $previewEmptyText.textContent = Localization.translate('workspace_select_file');
+  $workspace.classList.remove('reader-focus');
+}
+
+function renderTabs(): void {
+  const focused = document.activeElement as HTMLElement | null;
+  const focusedPath = tabs.contains(focused) ? focused?.closest<HTMLElement>('[data-workspace-tab]')?.dataset.workspaceTab : null;
+  const focusClose = focused?.hasAttribute('data-close-workspace-tab');
+  tabs.replaceChildren();
+  tabs.hidden = openPaths.size === 0;
+  for (const path of openPaths) {
+    const item = document.createElement('div');
+    item.dataset.workspaceTab = path;
+    const name = path.split('/').pop()!;
+    const open = document.createElement('button');
+    open.textContent = name;
+    open.title = path;
+    open.setAttribute('aria-controls', 'preview-frame');
+    if (path === activeFilePath) open.setAttribute('aria-current', 'page');
+    open.onclick = () => {
+      if (path !== activeFilePath) void navigateToWorkspaceFile(path, false);
+    };
+    const close = document.createElement('button');
+    close.dataset.closeWorkspaceTab = '';
+    close.textContent = '×';
+    close.setAttribute('aria-label', Localization.translate('close') + ' ' + name);
+    close.onclick = () => {
+      const paths = [...openPaths];
+      const index = paths.indexOf(path);
+      openPaths.delete(path);
+      if (path !== activeFilePath) {
+        renderTabs();
+        tabs.querySelector<HTMLElement>('[aria-current]')?.focus();
+      } else if (openPaths.size) {
+        const next = paths[index + 1] ?? paths[index - 1];
+        void navigateToWorkspaceFile(next, false).then(() => {
+          // The neighboring file may have moved since its tab was opened.
+          if (activeFilePath === path) {
+            openPaths.add(path);
+            renderTabs();
+            if (rootDirHandle) showRecoveryNotice(next, rootDirHandle);
+            tabs.querySelector<HTMLElement>('[aria-current]')?.focus({ preventScroll:true });
+          } else if (document.activeElement === document.body) {
+            tabs.querySelector<HTMLElement>('[aria-current]')?.focus({ preventScroll:true });
+          }
+        });
+      } else {
+        activeFilePath = '';
+        pathLabel.title = pathLabel.textContent = $workspaceName.textContent;
+        if (rootDirHandle) sessionStorage.removeItem('workspace-last-file:' + rootDirHandle.name);
+        resetWorkspacePreview();
+        renderTreeView();
+        renderTabs();
+        browse.focus();
+      }
+    };
+    item.append(open, close);
+    tabs.append(item);
+    if (focusedPath === path) (focusClose ? close : open).focus({ preventScroll:true });
+  }
+  tabs.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+tabs.addEventListener('keydown', event => {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  const buttons = [...tabs.querySelectorAll<HTMLButtonElement>('[data-workspace-tab] button:first-child')];
+  const index = buttons.indexOf(event.target as HTMLButtonElement);
+  if (index < 0) return;
+  event.preventDefault();
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+    : (index + (event.key === 'ArrowRight' ? 1 : buttons.length - 1)) % buttons.length;
+  buttons[next].focus();
+});
+
+async function openFile(fileHandle: FileSystemFileHandle, options?: { targetLine?: number; focusPreview?: boolean }) {
   const name = fileHandle.name;
   const workspaceFilePath = currentFileDir + name;
+  let file: File;
+  try {
+    file = await fileHandle.getFile();
+  } catch (error) {
+    if (workspaceFilePath !== activeFilePath) return;
+    activeFilePath = tabs.querySelector<HTMLElement>('[aria-current]')?.title || '';
+    currentFileDir = getParentDirFromPath(activeFilePath);
+    renderTreeView();
+    alert(Localization.translate('failed_to_open_file', String(error)));
+    return;
+  }
+  if (workspaceFilePath !== activeFilePath) return;
+  openPaths.add(workspaceFilePath);
+  renderTabs();
 
+  if (!isViewerFrameLive()) $workspace.classList.remove('reader-focus');
+  pathLabel.title = workspaceFilePath;
+  pathLabel.textContent = $workspaceName.textContent;
+  if (drawer.open) {
+    drawer.close();
+    clearSearch(true);
+  }
   pushNavHistory(workspaceFilePath);
 
   // Save last opened file path
@@ -1339,7 +1522,7 @@ async function openFile(fileHandle: FileSystemFileHandle, options?: { targetLine
 
   if (isSupportedFile(name)) {
     const text = await file.text();
-    sendToViewer(text, name, false, options?.targetLine, workspaceFilePath);
+    sendToViewer(text, name, false, options?.targetLine, workspaceFilePath, options?.focusPreview);
     return;
   }
 
@@ -1347,7 +1530,7 @@ async function openFile(fileHandle: FileSystemFileHandle, options?: { targetLine
     // Text/code files: pass raw content; reader-side shared module decides
     // whether to render in code-reading mode.
     const text = await file.text();
-    sendToViewer(text, name, false, options?.targetLine, workspaceFilePath);
+    sendToViewer(text, name, false, options?.targetLine, workspaceFilePath, options?.focusPreview);
     return;
   }
 
@@ -1356,18 +1539,19 @@ async function openFile(fileHandle: FileSystemFileHandle, options?: { targetLine
 
 // ─── Open workspace ───
 function prepareWorkspaceView(name: string): void {
+  hideRecoveryNotice();
   $landing.style.display = 'none';
   $workspace.style.display = 'flex';
   requestAnimationFrame(updateResizeHandlePosition);
+  openPaths.clear();
+  renderTabs();
+  pathLabel.title = pathLabel.textContent = name;
   $workspaceName.textContent = name;
   clearSearch(true);
   expandedPaths.clear();
   activeFilePath = '';
   currentSearchMode = 'filename';
-  $previewEmpty.style.display = '';
-  $previewFrame.style.display = 'none';
-  resetPreviewFrameState();
-  $previewFrame.src = 'about:blank';
+  resetWorkspacePreview();
 
   // Reset navigation history
   navHistory.length = 0;
@@ -1376,13 +1560,15 @@ function prepareWorkspaceView(name: string): void {
   updateNavButtons();
 }
 
-async function openWorkspace(dirHandle: FileSystemDirectoryHandle) {
+async function openWorkspace(dirHandle: FileSystemDirectoryHandle, revealFiles = true) {
   prepareWorkspaceView(dirHandle.name);
   rootDirHandle = dirHandle;
   droppedFileHandles.clear();
   directoryReadCache.clear();
   workspaceTree = await getCachedDirectoryEntries(dirHandle, '');
   renderTreeView();
+
+  if (revealFiles) showDrawer();
 
   // Save to recent workspaces
   saveRecentWorkspace(dirHandle);
@@ -1527,6 +1713,10 @@ async function openDroppedItems(dataTransfer: DataTransfer): Promise<void> {
   const fileHandles = handles.filter(
     (h): h is FileSystemFileHandle => h?.kind === 'file'
   );
+  await openPickedFiles(fileHandles);
+}
+
+async function openPickedFiles(fileHandles: FileSystemFileHandle[]): Promise<void> {
   if (fileHandles.length === 0) return;
 
   // 多文件：进入工作区，显示文件列表
@@ -1553,6 +1743,65 @@ async function openDroppedItems(dataTransfer: DataTransfer): Promise<void> {
   await openFile(firstFile.handle as FileSystemFileHandle);
 }
 
+let allowNativeFileDrop = false;
+const accessCard = document.getElementById('workspace-file-access')!;
+const accessGuide = document.getElementById('workspace-access-dialog') as HTMLDialogElement;
+const accessButton = document.getElementById('workspace-file-access-guide') as HTMLButtonElement;
+const accessStatus = document.getElementById('workspace-access-status')!;
+const closeAccess = document.getElementById('workspace-access-close') as HTMLButtonElement;
+const settingsAccess = document.getElementById('workspace-access-settings') as HTMLButtonElement;
+const recheckAccess = document.getElementById('workspace-access-recheck') as HTMLButtonElement;
+function fileAccessLabels() {
+  const zh = getUiLocale().startsWith('zh');
+  const text = (cn: string,en: string) => zh ? cn : en;
+  accessCard.querySelector('p')!.textContent = text(
+    '直接访问 file:// 网址需要授权。仍可选择本地文件、打开文件夹或拖入文件。',
+    'Allow file URL access to open file:// links. You can still pick files, open folders or drop files.');
+  accessButton.textContent = text('查看授权步骤', 'View permission steps');
+  accessGuide.querySelector('h2')!.textContent = text('允许访问文件网址', 'Allow access to file URLs');
+  accessGuide.querySelector('p')!.textContent = accessCard.querySelector('p')!.textContent;
+  const instructions = [
+    text('打开 Chrome 的扩展详情页。', 'Open the Chrome extension details.'),
+    text('打开「允许访问文件网址」。', 'Turn on “Allow access to file URLs”.'),
+    text('回到工作区并点击「重新检查」。', 'Return to the workspace and select “Check again”.'),
+  ];
+  accessGuide.querySelector('ol')!.replaceChildren(...instructions.map(label => {
+    const row = document.createElement('li');
+    row.textContent = label;
+    return row;
+  }));
+  closeAccess.textContent = text('关闭', 'Close');
+  settingsAccess.textContent = text('打开扩展设置', 'Open extension settings');
+  recheckAccess.textContent = text('重新检查', 'Check again');
+}
+let checkAccessSequence = 0;
+async function refreshFileAccess(showStatus = false): Promise<void> {
+  const seq = ++checkAccessSequence;
+  try {
+    const allowed = await webExtensionApi.extension?.isAllowedFileSchemeAccess?.();
+    if (seq !== checkAccessSequence || typeof allowed !== 'boolean') return;
+    allowNativeFileDrop = allowed;
+    accessCard.hidden = allowed;
+    if (showStatus || accessGuide.open) accessStatus.textContent = getUiLocale().startsWith('zh')
+      ? allowed ? '已允许访问文件网址。' : '仍未授权。选择文件和文件夹可继续使用。'
+      : allowed ? 'File URL access is allowed.' : 'Access is off. File and folder pickers are still available.';
+  } catch { /* Leave the existing state unchanged if Chrome cannot report it. */ }
+}
+accessButton.onclick = () => {
+  fileAccessLabels();
+  accessStatus.textContent = '';
+  accessGuide.showModal();
+};
+closeAccess.onclick = () => accessGuide.close();
+accessGuide.onclose = () => (accessCard.hidden ? document.getElementById('pick-file') : accessButton)?.focus();
+settingsAccess.onclick = () => {
+  const url = 'chrome://extensions/?id=' + encodeURIComponent(webExtensionApi.runtime.id || '');
+  void webExtensionApi.tabs?.create({ url }).catch(() => {
+    accessStatus.textContent = getUiLocale().startsWith('zh') ? '请从 Chrome 扩展管理页打开本扩展的详情。' : 'Open the extension details from Chrome’s Extensions page.';
+  });
+};
+recheckAccess.onclick = () => { void refreshFileAccess(true); };
+window.addEventListener('focus', () => { void refreshFileAccess(); });
 let dragDepth = 0;
 
 function setDropOverlayVisible(visible: boolean): void {
@@ -1581,10 +1830,10 @@ window.addEventListener('dragleave', () => {
 window.addEventListener('drop', (event: DragEvent) => {
   if (!event.dataTransfer?.types.includes('Files')) return;
 
-  // 单文件拖入：不拦截，让浏览器原生打开（content script 会用预览页面渲染，
-  // 地址栏显示文件名）。多文件或目录才进入工作区。
+  // A user-selected file handle remains usable without access to file:// URLs.
+  // Preserve native single-file navigation where the extension can handle it.
   const fileItems = Array.from(event.dataTransfer.items).filter((i) => i.kind === 'file');
-  if (fileItems.length === 1) {
+  if (allowNativeFileDrop && fileItems.length === 1) {
     const entry = (fileItems[0] as DataTransferItem & {
       webkitGetAsEntry?: () => FileSystemEntry | null;
     }).webkitGetAsEntry?.();
@@ -1601,6 +1850,34 @@ window.addEventListener('drop', (event: DragEvent) => {
   void openDroppedItems(event.dataTransfer);
 });
 
+async function pickFiles(onPicked = openPickedFiles, multiple = true, onError?: (error:unknown) => void): Promise<void> {
+  try {
+    const picker = (window as Window & {
+      showOpenFilePicker?: (options: { multiple: boolean }) => Promise<FileSystemFileHandle[]>;
+    }).showOpenFilePicker;
+    if (picker) {
+      await onPicked(await picker.call(window, { multiple }));
+    } else {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.multiple = multiple;
+      input.onchange = () => {
+        const handles = Array.from(input.files ?? [], file => ({
+          name: file.name, kind: 'file', getFile: async () => file,
+        } as FileSystemFileHandle));
+        void onPicked(handles).catch(error => onError ? onError(error) : alert(Localization.translate('failed_to_open_file', String(error))));
+      };
+      input.click();
+    }
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') return;
+    if (onError) onError(error);
+    else alert(Localization.translate('failed_to_open_file', String(error)));
+  }
+}
+
+document.getElementById('pick-file')!.addEventListener('click', () => void pickFiles());
+document.getElementById('open-file')!.addEventListener('click', () => void pickFiles());
 $pickBtn.addEventListener('click', pickAndOpen);
 $changeBtn.addEventListener('click', pickAndOpen);
 $toggleSearchBtn.addEventListener('click', toggleSearch);
@@ -1630,6 +1907,11 @@ $fileSearchInput.addEventListener('keydown', (event: KeyboardEvent) => {
 // ─── Image resolution for iframe ───
 window.addEventListener('message', async (event: MessageEvent) => {
   if (event.source !== $previewFrame.contentWindow) return;
+
+  if (event.data?.type === 'WORKSPACE_READER_FOCUS' && event.origin === location.origin && isViewerFrameLive()) {
+    $workspace.classList.toggle('reader-focus', event.data.active === true);
+    return;
+  }
 
   if (event.data?.type === 'WORKSPACE_HISTORY_NAVIGATE') {
     const delta = Number(event.data.delta);
@@ -1693,8 +1975,16 @@ window.addEventListener('message', async (event: MessageEvent) => {
 });
 
 // ─── Navigate to a workspace file (from markdown link click) ───
-async function navigateToWorkspaceFile(filePath: string): Promise<void> {
-  if (!rootDirHandle) return;
+async function navigateToWorkspaceFile(filePath: string, focusPreview = true): Promise<void> {
+  if (!rootDirHandle) {
+    const handle = droppedFileHandles.get(filePath);
+    if (!handle) return;
+    currentFileDir = '';
+    activeFilePath = filePath;
+    renderTreeView();
+    await openFile(handle, { focusPreview });
+    return;
+  }
   const segments = filePath.split('/').filter(Boolean);
   if (segments.length === 0) return;
   const fileName = segments[segments.length - 1];
@@ -1710,9 +2000,55 @@ async function navigateToWorkspaceFile(filePath: string): Promise<void> {
     activeFilePath = filePath;
     currentFileDir = dirPath;
     void syncTreeToActiveFile(filePath);
-    openFile(fh);
+    await openFile(fh, { focusPreview });
   } catch { /* file not found */ }
 }
+
+const recoveryNotice = document.getElementById('workspace-recovery')!;
+const recoveryMessage = document.getElementById('workspace-recovery-message')!;
+const recoveryPick = document.getElementById('workspace-recovery-pick') as HTMLButtonElement;
+const recoveryDismiss = document.getElementById('workspace-recovery-dismiss') as HTMLButtonElement;
+let missingFile: { path:string; directory:FileSystemDirectoryHandle } | undefined;
+
+function hideRecoveryNotice(): void {
+  missingFile = undefined;
+  recoveryNotice.hidden = true;
+}
+function showRecoveryNotice(filePath: string, directory: FileSystemDirectoryHandle): void {
+  missingFile = { path:filePath, directory };
+  const zh = getUiLocale().startsWith('zh');
+  recoveryMessage.textContent = zh ? `上次打开的文件已不可用：${filePath}` : `The last opened file is unavailable: ${filePath}`;
+  recoveryPick.textContent = zh ? '重新选择文件…' : 'Choose replacement…';
+  recoveryDismiss.textContent = zh ? '移出恢复列表' : 'Remove from recovery';
+  recoveryNotice.hidden = false;
+}
+recoveryPick.onclick = () => {
+  const pending = missingFile;
+  if (!pending) return;
+  void pickFiles(async ([file]) => {
+    if (!file || pending !== missingFile) return;
+    const relative = await pending.directory.resolve?.(file);
+    if (pending !== missingFile) return;
+    if (relative?.length) await restoreLastFile(relative.join('/'));
+    else {
+      await file.getFile();
+      await openPickedFiles([file]);
+      if (sessionStorage.getItem(`workspace-last-file:${pending.directory.name}`) === pending.path) {
+        sessionStorage.removeItem(`workspace-last-file:${pending.directory.name}`);
+      }
+    }
+    if (missingFile === pending) hideRecoveryNotice();
+    if (recoveryNotice.hidden) document.getElementById('open-file')!.focus();
+  }, false, error => { recoveryMessage.textContent = Localization.translate('failed_to_open_file', String(error)); });
+};
+recoveryDismiss.onclick = () => {
+  const pending = missingFile;
+  if (pending && sessionStorage.getItem(`workspace-last-file:${pending.directory.name}`) === pending.path) {
+    sessionStorage.removeItem(`workspace-last-file:${pending.directory.name}`);
+  }
+  hideRecoveryNotice();
+  document.getElementById('open-file')!.focus();
+};
 
 // ─── Restore last file ───
 async function restoreLastFile(filePath: string): Promise<void> {
@@ -1722,18 +2058,18 @@ async function restoreLastFile(filePath: string): Promise<void> {
   const fileName = segments[segments.length - 1];
   const dirPath = segments.length > 1 ? segments.slice(0, -1).join('/') + '/' : '';
 
-  let dir = rootDirHandle;
-  for (let i = 0; i < segments.length - 1; i++) {
-    try { dir = await dir.getDirectoryHandle(segments[i]); }
-    catch { return; }
-  }
+  const root = rootDirHandle;
+  let dir = root;
   try {
+    for (let i = 0; i < segments.length - 1; i++) dir = await dir.getDirectoryHandle(segments[i]);
     const fh = await dir.getFileHandle(fileName);
+    await fh.getFile();
+    if (root !== rootDirHandle) return;
     currentFileDir = dirPath;
     activeFilePath = filePath;
     await syncTreeToActiveFile(filePath);
     await openFile(fh);
-  } catch { /* file no longer exists */ }
+  } catch { if (root === rootDirHandle) showRecoveryNotice(filePath, root); }
 }
 
 // ─── Restore last workspace on refresh ───
@@ -1754,7 +2090,7 @@ async function restoreLastWorkspace(): Promise<boolean> {
         try {
           const perm = await item.handle.queryPermission({ mode: 'read' });
           if (perm === 'granted') {
-            await openWorkspace(item.handle);
+            await openWorkspace(item.handle, false);
             // Restore last opened file
             const lastFile = sessionStorage.getItem(`workspace-last-file:${item.handle.name}`);
             if (lastFile) {
@@ -1867,6 +2203,7 @@ Localization.init().then(async () => {
         void Localization.setPreferredLocale(nextLocale)
           .then(() => {
             applyI18nText();
+            fileAccessLabels();
             updateSearchUI();
             renderTreeView();
             // The embedded viewer re-translates its own UI text in place on
@@ -1894,6 +2231,15 @@ Localization.init().then(async () => {
   });
 
   applyI18nText();
+  fileAccessLabels();
+  void refreshFileAccess();
+  const intent = new URLSearchParams(location.search).get('pick');
+  if (intent === 'file' || intent === 'directory') {
+    history.replaceState(null, '', location.pathname);
+    document.getElementById('pick-' + intent)?.focus();
+    loadRecentWorkspaces();
+    return;
+  }
   const restored = await consumePendingWorkspaceOpen() || await restoreLastWorkspace();
   if (!restored) {
     loadRecentWorkspaces();

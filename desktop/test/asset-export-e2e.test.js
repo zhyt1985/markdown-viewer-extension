@@ -74,6 +74,11 @@ test('desktop exports document assets by index, type and source line even with f
       assert.deepEqual(await row(1).locator('option').evaluateAll(items => items.map(item => item.value)), ['original']);
       assert.deepEqual(await row(3).locator('option').evaluateAll(items => items.map(item => item.value)), ['png', 'svg']);
       assert.ok((await row(5).locator('option').evaluateAll(items => items.map(item => item.value))).includes('drawio'));
+      await row(4).locator('button').click();
+      await page.locator('#asset-dialog').waitFor({state:'hidden'});
+      await page.waitForFunction(line => document.querySelector('[data-shell-mode="source"]').getAttribute('aria-pressed') === 'true'
+        && window.desktopCodeEditor.selectionLine === line, lines[3]);
+      await openAssets();
     });
 
     await t.test('filters by kind, index and line and writes only the selected files with stable names', async () => {

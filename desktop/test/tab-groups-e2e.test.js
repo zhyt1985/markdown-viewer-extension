@@ -54,6 +54,21 @@ test('tab colors and groups work across navigation, closing and a desktop restar
     await page.locator('#tab-layout-destination').selectOption({ label: name });
     await submit();
   };
+  const drag = async (source, target, position) => {
+    await target.scrollIntoViewIfNeeded();
+    await source.hover();
+    const box = await target.boundingBox();
+    assert.ok(box);
+    const x = position === 'before' ? box.x + 5 : box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.down();
+    try {
+      await page.mouse.move(x, y, { steps: 10 });
+      await page.mouse.move(x, y + 1);
+      await target.locator(`xpath=self::*[@data-drop-position="${position}"]`).waitFor({ timeout: 3000 });
+    } finally { await page.mouse.up(); }
+    await ready();
+  };
 
   try {
     await ready();
@@ -81,11 +96,11 @@ test('tab colors and groups work across navigation, closing and a desktop restar
     await submit();
     assert.equal(await group('项目验收').getAttribute('data-tab-color'), 'amber');
 
-    await tab(2).dragTo(tab(1), { targetPosition: { x: 5, y: 10 } });
+    await drag(tab(2), tab(1).locator('..'), 'before');
     await page.waitForFunction(() => window.desktopApp.state().tabs[0].filename === 'Doc-02.md');
-    await group('施工导入').locator('.tab-group-toggle').dragTo(group('交付二期'), { targetPosition: { x: 2, y: 10 } });
+    await drag(group('施工导入').locator('.tab-group-toggle'), group('交付二期'), 'before');
     await page.waitForFunction(() => window.desktopApp.state().tabs[0].group?.name === '施工导入');
-    await tab(5).dragTo(group('项目验收'), { targetPosition: { x: 45, y: 10 } });
+    await drag(tab(5), group('项目验收'), 'inside');
     await page.waitForFunction(() => window.desktopApp.state().tabs.find(tab => tab.filename === 'Doc-05.md')?.group?.name === '项目验收');
 
     await group('交付二期').locator('.tab-group-toggle').click();
@@ -93,8 +108,8 @@ test('tab colors and groups work across navigation, closing and a desktop restar
     assert.equal(await tab(1).getAttribute('aria-selected'), 'true');
     assert.equal(await tab(2).count(), 0);
     await page.keyboard.press('Control+k');
-    await page.locator('#quick-query').fill('Doc-02');
-    await page.locator('#quick-results button').first().click();
+    await page.locator('#quick-query').fill('交付二期');
+    await page.locator('#quick-results button').filter({ hasText: filenames[1] }).click();
     await ready();
     assert.equal(await group('交付二期').locator('.tab-group-toggle').getAttribute('aria-expanded'), 'true');
     assert.equal(await tab(2).getAttribute('aria-selected'), 'true');

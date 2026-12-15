@@ -53,7 +53,7 @@ test('desktop locale follows the system, switches live and persists across a res
     await launch();
     assert.equal(await page.locator('html').getAttribute('lang'), 'en');
     assert.equal(await openLabel(), 'Open file…');
-    assert.equal(await page.locator('#open kbd').textContent(), 'Ctrl O');
+    assert.equal(await page.locator('#open kbd').textContent(), process.platform === 'darwin' ? '⌘ O' : 'Ctrl O');
     await openSettings(page);
     assert.equal(await page.locator('#locale').inputValue(), 'auto');
     assert.equal(await page.locator('#locale').getAttribute('aria-label'), 'Language');

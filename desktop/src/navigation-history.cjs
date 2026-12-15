@@ -11,6 +11,23 @@ function validDocument(item) {
     && (item.workspaceRoot === null || item.workspaceRoot === item.resourceRoot)
     &&(item.encoding===undefined||validEncoding(item.encoding));
 }
+function validateSession(session) {
+  if (!session || session.version !== 1 || !Array.isArray(session.workspaces) || session.workspaces.length > 32
+    || !session.workspaces.every(validPath) || !Array.isArray(session.documents) || session.documents.length > 32
+    || !session.documents.every(validDocument) || (session.activeSource !== null && !validPath(session.activeSource))
+    || (session.pendingDocuments !== undefined && (!Array.isArray(session.pendingDocuments) || !session.pendingDocuments.every(validDocument)))
+    || (session.untitledIds !== undefined && (!Array.isArray(session.untitledIds) || session.untitledIds.length > 32
+      || !session.untitledIds.every(id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id))))
+    || (session.activeDocumentId != null && (typeof session.activeDocumentId !== 'string'
+      || !/^[a-f0-9]{64}$/.test(session.activeDocumentId)))) throw Error('Invalid saved navigation state');
+}
+function validateRecent(history) {
+  const folders = history?.workspaces ?? [];
+  if (!history || history.version !== 1 || !Array.isArray(history.items) || history.items.length > 20
+    || !history.items.every(validDocument) || !Array.isArray(folders) || folders.length > 20 || !folders.every(validPath)) {
+    throw Error('Invalid saved history');
+  }
+}
 function createNavigationHistory(state) {
   let recent = [], recentWorkspaces = [];
   return {
@@ -18,18 +35,10 @@ function createNavigationHistory(state) {
       const stored = await state.get(['desktopSession', 'desktopRecent']);
       const session = stored.desktopSession || { version: 1, workspaces: [], documents: [], activeSource: null };
       const history = stored.desktopRecent || { version: 1, items: [] };
-      const folders = history.workspaces === undefined ? [] : history.workspaces;
-      if (session.version !== 1 || !Array.isArray(session.workspaces) || session.workspaces.length > 32
-        || !session.workspaces.every(validPath) || !Array.isArray(session.documents) || session.documents.length > 32
-        || !session.documents.every(validDocument) || (session.activeSource !== null && !validPath(session.activeSource))
-        || history.version !== 1 || !Array.isArray(history.items) || history.items.length > 20 || !history.items.every(validDocument)
-        || !Array.isArray(folders) || folders.length > 20 || !folders.every(validPath)) {
-        throw Error('Invalid saved navigation state');
-      }
-      if ((session.untitledIds!==undefined&&(!Array.isArray(session.untitledIds)||session.untitledIds.length>32||!session.untitledIds.every(id=>typeof id==='string'&&/^[a-f0-9]{64}$/.test(id))))
-        ||(session.activeDocumentId!==undefined&&session.activeDocumentId!==null&&(typeof session.activeDocumentId!=='string'||!/^[a-f0-9]{64}$/.test(session.activeDocumentId))))throw Error('Invalid saved document identities');
+      validateSession(session);
+      validateRecent(history);
       recent = history.items;
-      recentWorkspaces = folders;
+      recentWorkspaces = history.workspaces ?? [];
       return session;
     },
     touch(document) {
@@ -64,4 +73,4 @@ function createNavigationHistory(state) {
     },
   };
 }
-module.exports = { createNavigationHistory };
+module.exports = { createNavigationHistory, validateSession, validateRecent };

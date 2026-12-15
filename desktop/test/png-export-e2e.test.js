@@ -107,6 +107,24 @@ test('desktop saves a full document PNG without cropping the foreground viewport
       assert.equal(await page.locator('#markdown-content').innerHTML(), before);
     });
 
+    await t.test('high resolution PNG doubles physical width and can reveal the saved file', async () => {
+      await pick(other);
+      const output = path.join(folder, '高清.png');
+      await savePicker(output);
+      await page.click('#export-open');
+      await page.click('#png');
+      await page.selectOption('#png-scale','2');
+      await page.click('#export-start');
+      await settled();
+      assert.equal((await fs.readFile(output)).readUInt32BE(16), 2880);
+      await app.evaluate(({ shell }) => { shell.showItemInFolder = filename => { globalThis.revealedExport = filename; }; });
+      await page.click('#tasks-open');
+      await page.click('#task-reveal');
+      assert.equal(await app.evaluate(() => globalThis.revealedExport), output);
+      await page.keyboard.press('Escape');
+      await page.click('#export-open'); await page.selectOption('#png-scale','1'); await page.keyboard.press('Escape');
+      await activate(input);
+    });
     await t.test('switching tabs while saving preserves the original PNG snapshot', async () => {
       const output = path.join(folder, '原文快照.png');
       await app.evaluate(({ dialog }) => { dialog.showSaveDialog = () => new Promise(resolve => { globalThis.finishPng = resolve; }); });
@@ -142,6 +160,11 @@ test('desktop saves a full document PNG without cropping the foreground viewport
       await exportFile(page, 'png'); await settled();
       assert.match(await status(), /操作失败.*last block/);
       await assert.rejects(fs.access(output), { code: 'ENOENT' });
+      await page.click('#tasks-open');
+      assert.match(await page.locator('#task-source').innerText(), /定位源码/);
+      await page.click('#task-source');
+      const line = source.split('\n').findIndex(value => value.includes('end.png')) + 1;
+      assert.equal(await page.evaluate(() => window.desktopCodeEditor.selectionLine),line);
       assert.equal(await fs.readFile(input, 'utf8'), source);
     });
   } finally { await app.close(); }

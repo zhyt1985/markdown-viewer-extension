@@ -99,4 +99,4 @@ function createDraftStore(directory, { maxItems = 32, maxBytes = 128 * 1024 * 10
     async flush() { await queue; },
   };
 }
-module.exports={createDraftStore,idFor};
+module.exports={createDraftStore,idFor,validateDraft:validate};

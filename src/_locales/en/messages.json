@@ -283,7 +283,7 @@
     "description": "Status text when file access is disabled"
   },
   "file_access_disabled_desc_short": {
-    "message": "To view local files, visit",
+    "message": "Picking or dropping files still works. For direct file:// links, visit",
     "description": "Short description prefix for file access warning"
   },
   "file_access_disabled_suffix": {
@@ -957,6 +957,18 @@
   "workspace_select_file": {
     "message": "Select a file to preview",
     "description": "Placeholder text in the preview pane"
+  },
+  "workspace_open_documents": {
+    "message": "Opened documents",
+    "description": "Accessible name for the workspace control"
+  },
+  "workspace_document_preview": {
+    "message": "Document preview",
+    "description": "Accessible name for the workspace control"
+  },
+  "workspace_panel_width": {
+    "message": "File panel width",
+    "description": "Accessible name for the workspace control"
   },
   "workspace_title": {
     "message": "Workspace",

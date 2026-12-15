@@ -164,7 +164,7 @@ test('real desktop runtime: offline preview, exports and file boundaries', { tim
       await workerScript('window.__cacheProbeStarted');
       try {
         await openSettings(page);
-        await page.click('#clear-cache');
+        await page.click('#clear-cache'); await page.click('#maintenance-confirm');
         await waitFor(page, 'document.querySelector("#cache-status").textContent.includes("0 项")');
         await closeDialogs(page);
       } finally {
@@ -272,6 +272,10 @@ test('real desktop runtime: offline preview, exports and file boundaries', { tim
           else await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()
             .find(w => w.webContents.getURL() === 'documd://export/export.html').webContents.forcefullyCrashRenderer());
           await waitFor(page, 'document.querySelector("#cancel-export").disabled');
+          await page.click('#tasks-open');
+          await page.click('#task-retry');
+          assert.equal(await page.locator('#docx').getAttribute('aria-pressed'), 'true');
+          await page.keyboard.press('Escape');
           assert.match(await page.locator('#status').innerText(), action === 'cancel' ? /已取消/ : /操作失败/);
           assert.equal(await fs.readFile(output, 'utf8'), 'previous output');
           assert.equal(await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()
@@ -323,6 +327,8 @@ test('real desktop runtime: offline preview, exports and file boundaries', { tim
       assert.equal(await page.locator('#docx').isDisabled(), true);
       assert.equal(await page.locator('#pdf').isDisabled(), true);
       assert.equal(await page.evaluate(`fetch(${JSON.stringify(originalImage)}).then(r => r.status)`), 403);
+      await page.click('#resource-notice-source');
+      assert.equal(await page.evaluate(() => window.desktopCodeEditor.selectionLine),3);
     });
     await t.test('settings persist across page reload and storage rejects arbitrary keys', async () => {
       await page.evaluate('globalThis.platform.settings.set("firstLineIndent", 3)');
@@ -400,7 +406,7 @@ test('reading position, settings and disk cache survive a full application resta
     assert.equal(await page.locator('#open [data-ui-text]').innerText(), '打开文件…');
     assert.ok(Math.abs(await page.evaluate('document.getElementById("reader").scrollTop') - position) < 3);
     assert.deepEqual(await page.evaluate('globalThis.platform.cache.get("restart-probe")'), { text: '持久缓存' });
-    await openSettings(page); await page.click('#clear-cache');
+    await openSettings(page); await page.click('#clear-cache'); await page.click('#maintenance-confirm');
     await waitFor(page, 'document.querySelector("#cache-status").textContent.includes("0 项")');
     assert.equal((await page.evaluate('globalThis.platform.cache.getStats()')).itemCount, 0);
     assert.equal(await page.evaluate('globalThis.platform.settings.get("preferredLocale")'), 'zh_CN');

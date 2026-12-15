@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { unzipSync } from 'fflate';
-import { exportFile, launchDesktop, openWorkspace } from './ui-helpers.js';
+import { showFiles, exportFile, launchDesktop, openWorkspace } from './ui-helpers.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const require = createRequire(new URL('../package.json', import.meta.url));
@@ -69,10 +69,18 @@ test('local HTML and clipboard HTML become portable Markdown drafts', { timeout:
         dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [workspace] });
       }, workspace);
       await openWorkspace(page);
+      await showFiles(page);
       await page.locator('.tree-dir[data-name="pages"]').click();
+      await showFiles(page);
       await page.locator('.tree-file', { hasText: name }).click();
       await ready(name);
       await fileAction('#convert-html');
+      await page.locator('#html-conversion-confirm:enabled').waitFor();
+      assert.match(await page.locator('#html-conversion-preview').innerText(), /转换标题/);
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('.document-tab').count(), 1);
+      await fileAction('#convert-html');
+      await page.click('#html-conversion-confirm');
       await ready('未命名 1.md');
       imported = await markdown();
       importedId = (await current()).documentId;
@@ -129,7 +137,9 @@ test('local HTML and clipboard HTML become portable Markdown drafts', { timeout:
       const paragraph = '这段独立正文需要在导入时保留。'.repeat(20);
       await clipboard(`<title>粘贴标题</title><article><p>${paragraph}</p><p><img alt="内嵌图" src="${dataUrl}"></p>
 <p><img alt="相对图" src="../assets/图%20%23.png"></p></article>`, '普通文本');
+      await page.keyboard.press('Escape');
       await paste();
+      await page.click('#html-conversion-confirm');
       await ready('未命名 1.md');
       const result = await markdown();
       assert.match(result, /^# 粘贴标题\n/);

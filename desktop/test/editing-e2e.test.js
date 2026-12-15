@@ -1,4 +1,4 @@
-import { launchDesktop, openFile, openWorkspace, exportFile, cancelExport, openSettings, closeDialogs, selectNav, documentMenu } from './ui-helpers.js';
+import { showFiles, launchDesktop, openFile, openWorkspace, exportFile, cancelExport, openSettings, closeDialogs, selectNav, documentMenu } from './ui-helpers.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -33,7 +33,9 @@ test('real editing, external changes and conflict-safe saves preserve user conte
     await chooseDiscard(0);
     await app.evaluate(({ dialog }, selected) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] }); }, folder);
     await openWorkspace(page); await ready(page);
+    await showFiles(page);
     await page.locator('.tree-file[data-name="B.md"]').click(); await ready(page);
+    await showFiles(page);
     await page.locator('.tree-file[data-name="A.md"]').click(); await ready(page);
     await t.test('refreshes external writes and pauses without changing the current reading position', async () => {
       await page.evaluate('document.getElementById("reader").scrollTo({top:1400, behavior:"instant"})');
@@ -70,6 +72,11 @@ test('real editing, external changes and conflict-safe saves preserve user conte
       await fs.writeFile(a, '# 外部冲突版本\n\n保留磁盘正文。');
       await page.waitForFunction(() => document.querySelector('#file-status').textContent.includes('磁盘'));
       assert.match(await page.evaluate('window.desktopCodeEditor.getText()'), /本地未保存/);
+      await page.click('#compare-open');
+      await page.waitForFunction(() => !document.getElementById('compare-reload').disabled);
+      assert.match(await page.locator('#compare-local').textContent(), /本地未保存/);
+      assert.match(await page.locator('#compare-disk').textContent(), /外部冲突版本/);
+      await page.keyboard.press('Escape');
       await page.click('#save'); await ready(page);
       assert.match(await page.locator('#status').innerText(), /SAVE_CONFLICT/);
       assert.match(await fs.readFile(a, 'utf8'), /外部冲突版本/);
@@ -100,6 +107,7 @@ test('real editing, external changes and conflict-safe saves preserve user conte
       await page.click('#edit-toggle'); await edit('# B 未保存');
       await page.locator('.document-tab', { has: page.locator('.tab-open[aria-selected="true"]') }).locator('.tab-close').click(); await ready(page);
       assert.equal(await page.locator('.document-tab').count(), 2);
+      await showFiles(page);
       await page.locator('.workspace-close').click(); await ready(page);
       assert.equal(await page.locator('#workspaces section').count(), 1);
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('/index.html')).close());
@@ -107,6 +115,7 @@ test('real editing, external changes and conflict-safe saves preserve user conte
       assert.match(await page.evaluate('window.desktopCodeEditor.getText()'), /B 未保存/);
       assert.equal(await fs.readFile(b, 'utf8'), '# B 原文');
       await chooseDiscard(1);
+      await closeDialogs(page);
       await page.locator('.document-tab', { has: page.locator('.tab-open[aria-selected="true"]') }).locator('.tab-close').click(); await ready(page);
       assert.equal(await page.locator('.document-tab').count(), 1); await chooseDiscard(0);
     });
@@ -135,7 +144,9 @@ test('real editing, external changes and conflict-safe saves preserve user conte
       await page.click('#save'); await ready(page); assert.match(await page.locator('#status').innerText(), /SAVE_CONFLICT/);
       assert.match(await page.evaluate('window.desktopCodeEditor.getText()'), /Changed after export/);
       const recovered = path.join(temporary, '恢复.md'); await chooseSave(recovered);
-      await closeDialogs(page); await page.click('[data-shell-action="file-menu"]'); await page.click('#save-as'); await ready(page);
+      await page.locator('#save-notice').waitFor();
+      await page.click('#save-copy'); await ready(page);
+      assert.equal(await page.locator('#save-notice').isHidden(), true);
       assert.match(await fs.readFile(recovered, 'utf8'), /Changed after export/);
       assert.equal(await page.locator('#save').isDisabled(), true);
       assert.deepEqual((await fs.readdir(temporary)).filter(name => name.endsWith('.tmp')), []);

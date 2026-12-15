@@ -240,8 +240,9 @@ describe('installed extension — OpenAPI YAML', { skip: process.env.MV_SKIP_EXT
     await evalJs(page, POST_OPEN_DOCUMENT_JS, { type: 'OPEN_DOCUMENT', filename: 'scroll.yml', content: yaml, fileDir: '' });
     await showReferenceView(page);
     await waitFor(page, `() => document.querySelector('documd-openapi')?.shadowRoot?.querySelector('[data-section-id="operation/two"]')`, 30_000);
-    await evalJs(page, `() => {
-      document.querySelector('#markdown-wrapper').style.cssText = 'position:fixed;inset:0;height:100vh;overflow:auto;margin:0';
+    await evalJs(page, `async () => {
+      await document.fonts.ready;
+      document.querySelector('#markdown-wrapper').style.cssText = 'position:fixed;inset:0;height:100vh;overflow:auto;overflow-anchor:none;margin:0';
       document.body.style.overflow = 'hidden';
     }`);
     await page.locator('documd-openapi [data-item-id="operation/one"]').click();
@@ -250,7 +251,8 @@ describe('installed extension — OpenAPI YAML', { skip: process.env.MV_SKIP_EXT
       const wrapper = document.querySelector('#markdown-wrapper');
       const second = document.querySelector('documd-openapi').shadowRoot.querySelector('[data-section-id="operation/two"]');
       wrapper.appendChild(Object.assign(document.createElement('div'), { style: 'height:2000px' }));
-      wrapper.scrollTop += second.getBoundingClientRect().top - wrapper.getBoundingClientRect().top + 2;
+      const top = wrapper.scrollTop + second.getBoundingClientRect().top - wrapper.getBoundingClientRect().top + 24;
+      wrapper.scrollTo({ top, behavior: 'instant' });
     }`);
     await waitFor(page, `() => document.querySelector('documd-openapi').shadowRoot.querySelector('.menu-content .active')?.textContent.includes('Second')`, 3_000);
   });

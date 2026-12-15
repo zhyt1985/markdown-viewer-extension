@@ -3,7 +3,7 @@
  */
 
 import { getWebExtensionApi, isPlatform } from '../../utils/platform-info';
-import { translate } from './i18n-helpers';
+import { translate, getUiLocale } from './i18n-helpers';
 
 /**
  * Show a confirmation modal
@@ -27,31 +27,31 @@ export function showConfirm(title: string, message: string): Promise<boolean> {
 
     titleEl.textContent = title;
     messageEl.textContent = message;
-    modal.style.display = 'flex';
-
-    const cleanup = (): void => {
-      modal.style.display = 'none';
-      confirmBtn.replaceWith(confirmBtn.cloneNode(true));
-      cancelBtn.replaceWith(cancelBtn.cloneNode(true));
+    confirmBtn.textContent = title;
+    cancelBtn.textContent = translate('cancel');
+    const previous = document.activeElement;
+    const native = modal instanceof HTMLDialogElement;
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal };
+    const finish = (confirmed: boolean) => {
+      listeners.abort();
+      if (native) modal.close();
+      else modal.style.display = 'none';
+      if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+      resolve(confirmed);
     };
-
-    (confirmBtn as HTMLButtonElement).onclick = () => {
-      cleanup();
-      resolve(true);
-    };
-
-    (cancelBtn as HTMLButtonElement).onclick = () => {
-      cleanup();
-      resolve(false);
-    };
-
-    // Close on click outside
-    modal.onclick = (e: MouseEvent) => {
-      if (e.target === modal) {
-        cleanup();
-        resolve(false);
-      }
-    };
+    confirmBtn.addEventListener('click', () => finish(true), options);
+    cancelBtn.addEventListener('click', () => finish(false), options);
+    modal.addEventListener('click', event => {
+      if (event.target === modal) finish(false);
+    }, options);
+    modal.addEventListener('keydown', event => {
+      if (event.key === 'Escape') { event.preventDefault(); finish(false); }
+    }, options);
+    modal.addEventListener('cancel', () => finish(false), options);
+    if (native) modal.showModal();
+    else modal.style.display = 'flex';
+    cancelBtn.focus();
   });
 }
 
@@ -140,12 +140,6 @@ export async function checkFileAccess(): Promise<void> {
     return;
   }
 
-  // Only show the warning when permission is disabled.
-  if (isAllowed) {
-    warningSection.style.display = 'none';
-    return;
-  }
-
   const isFirefox = isPlatform('firefox');
 
   // Firefox has no deep link into the per-extension toggle; about:addons is
@@ -154,6 +148,33 @@ export async function checkFileAccess(): Promise<void> {
   const settingsUrl = isFirefox
     ? 'about:addons'
     : `chrome://extensions/?id=${encodeURIComponent(runtimeId)}`;
+
+  const status = document.getElementById('file-access-status');
+  if (status && !isFirefox) {
+    const zh = getUiLocale().startsWith('zh');
+    // Remember only a previous grant. The current state always comes from Chrome.
+    let previouslyAllowed = false;
+    try {
+      previouslyAllowed = localStorage.getItem('fileSchemePreviouslyAllowed') === '1';
+      if (isAllowed) localStorage.setItem('fileSchemePreviouslyAllowed', '1');
+    } catch { /* Permission reporting also works without extension storage. */ }
+    const state = isAllowed ? (zh ? '已允许' : 'Allowed') : previouslyAllowed
+      ? (zh ? '已撤销' : 'Revoked') : (zh ? '未启用' : 'Off');
+    status.hidden = false;
+    status.querySelector('h3')!.textContent = (zh ? '文件网址访问 · ' : 'File URL access · ') + state;
+    status.querySelector('p')!.textContent = zh
+      ? '仅影响直接访问 file:// 网址。选择文件、打开文件夹和拖放无需此权限。'
+      : 'Only affects file:// links. Picking files, opening folders and dropping files still work without this permission.';
+    const link = status.querySelector('a')!;
+    link.href = settingsUrl;
+    link.textContent = translate('file_access_settings_link');
+    link.onclick = event => { event.preventDefault(); openSettingsPage(settingsUrl, tabsApi); };
+    warningSection.querySelector<HTMLElement>('.warning-title')!.textContent = status.querySelector('h3')!.textContent;
+  }
+  if (isAllowed) {
+    warningSection.style.display = 'none';
+    return;
+  }
 
   const descEl = document.getElementById('file-access-warning-desc');
   if (descEl) {

@@ -148,7 +148,7 @@ export function createHistoryTabManager({ showMessage, showConfirm }: HistoryTab
     const locale = getUiLocale();
     const fragment = document.createDocumentFragment();
 
-    items.forEach((item) => {
+    items.forEach((item, index) => {
       const historyItemEl = (template.content.firstElementChild as HTMLElement).cloneNode(true) as HTMLElement;
       historyItemEl.dataset.cacheItem = 'dynamic';
       historyItemEl.dataset.url = item.url;
@@ -179,6 +179,8 @@ export function createHistoryTabManager({ showMessage, showConfirm }: HistoryTab
           try {
             await removeHistoryItem(item.url);
             await loadHistoryData();
+            const rows = itemsEl.querySelectorAll<HTMLElement>('.history-item-main');
+            (rows[index] ?? rows[index - 1] ?? document.getElementById('open-file-btn'))?.focus();
           } catch (error) {
             console.error('Failed to remove history item:', error);
             showMessage(translate('history_clear_failed'), 'error');

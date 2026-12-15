@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { getDocument, OPS } from '../node_modules/pdfjs-dist/legacy/build/pdf.mjs';
-import { launchDesktop, openFile, openWorkspace } from './ui-helpers.js';
+import { showFiles, launchDesktop, openFile, openWorkspace } from './ui-helpers.js';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const require = createRequire(new URL('../package.json', import.meta.url));
@@ -87,6 +87,7 @@ Reveal in static output.
       dialog.showOpenDialog = async () => ({ canceled: !filePath, filePaths: filePath ? [filePath] : [] });
     }, filePath);
     async function workspaceFile(filePath) {
+      await showFiles(page);
       await page.locator('.tree-file', { hasText: path.basename(filePath) }).click();
       await ready(path.basename(filePath));
     }
@@ -95,6 +96,7 @@ Reveal in static output.
     await t.test('scoped presentation loads the bundled theme and supports navigation, list and full screen', async () => {
       await pick(workspace);
       await openWorkspace(page);
+      await showFiles(page);
       await page.locator('.tree-dir[data-name="decks"]').click();
       await workspaceFile(file);
       assert.match(await status(), /演示文稿已就绪/);
