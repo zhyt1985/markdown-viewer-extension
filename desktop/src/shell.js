@@ -30,6 +30,7 @@
   }
   const readingWidth = document.getElementById('reading-width');
   const readingScale = document.getElementById('reading-scale');
+  const readingWidthButton = document.getElementById('reading-width-open');
   for (const step of zoomSteps) readingScale.add(new Option(Math.round(step * 100) + '%', step));
   readingWidth.onchange = () => viewer.setReadingView({layoutMode:readingWidth.value}).catch(showActionError);
   readingScale.onchange = () => viewer.setReadingView({zoom:Number(readingScale.value)}).catch(showActionError);
@@ -37,7 +38,7 @@
     const { layoutMode, zoom } = viewer.readingView();
     const button = document.getElementById('reading-open');
     button.textContent = `${Math.round(zoom * 100)}%`;
-    button.disabled = !canAdjustReading();
+    readingWidthButton.disabled = button.disabled = !canAdjustReading();
     document.getElementById('reading-document-controls').hidden = button.disabled;
     readingWidth.value = layoutMode;
     readingScale.value = String(zoom);
@@ -68,6 +69,7 @@
   }
   const paths = {
     type:'<path d="M3 18 9 5l6 13M6 13h6m4-2h5v7h-5v-4h5"/>',
+    width:'<path d="M3 5v14m18-14v14M6 12h12m-9-3-3 3 3 3m6-6 3 3-3 3"/>',
     note:'<path d="M4 4h16v13H9l-5 4zM8 9h8m-8 4h5"/>',
     search:'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>',
     folder:'<path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v10H3Z"/>',
@@ -98,7 +100,9 @@
     popover.style.left = `${Math.max(8, Math.min(position?.x??rect.left, innerWidth - popover.offsetWidth - 8))}px`;
     const top = name === 'statistics' ? rect.top - popover.offsetHeight - 5 : rect.bottom + 5;
     popover.style.top = `${Math.max(8,Math.min(position?.y??top, innerHeight - popover.offsetHeight - 8))}px`;
-    popover.querySelector('[data-shell-menu]:not([hidden]) button:not([hidden]):not(:disabled)')?.focus({ preventScroll: true });
+    const panel = popover.querySelector('[data-shell-menu]:not([hidden])');
+    (panel?.querySelector('button[aria-checked="true"]:enabled:not([hidden])')
+      || panel?.querySelector('button:not([hidden]):enabled'))?.focus({ preventScroll: true });
   }
   function tabMenu(tab,position) {
     const state=api().state();if(state.busy||document.querySelector('dialog[open]'))return;
@@ -421,11 +425,12 @@
     encoding.textContent = (current?.encoding || 'utf-8').toUpperCase();
     document.getElementById('file-status').classList.toggle('document-notice',Boolean(current?.untitled||current?.draftError||current?.recovered||current?.encodingWarning));
     document.getElementById('file-status').classList.toggle('untitled-hint',Boolean(current?.untitled&&!current?.draftError));
-    const inspector = document.getElementById('inspector');
     const temporary = innerWidth <= 1170 || app.dataset.mode !== 'reading';
     if (!temporary || !current || readOnly) inspector.classList.remove('inspector-drawer');
     inspector.hidden = !current || readOnly || app.classList.contains('focus-mode') ||
       (temporary ? !inspector.classList.contains('inspector-drawer') : !outlineOpen);
+    outlineResize.hidden = inspector.hidden || inspectorSection !== 'outline';
+    syncOutlineWidth();
     for (const section of ['outline','annotations']) {
       const open = inspectorSection === section && !inspector.hidden;
       const control = document.querySelector('#desktop-toolbar [data-shell-action="' + section + '"]');
@@ -451,6 +456,72 @@
       && (/失败|错误/.test(uiSource(status)) || /失败|错误|SAVE_CONFLICT/.test(status.textContent)) ? status.textContent : '';
   }
   const inspector = document.getElementById('inspector');
+  const outlineResize = document.getElementById('outline-resize');
+  const outlineMinimum = 180, outlineMaximum = 520;
+  let outlineWidth = null, outlineDrag = null;
+  function outlineWidthRange() {
+    const drawer = inspector.classList.contains('inspector-drawer');
+    return { max: drawer ? Math.min(outlineMaximum, Math.floor(innerWidth * 0.9)) : outlineMaximum,
+      initial: drawer ? 320 : 217 };
+  }
+  function syncOutlineWidth() {
+    const { max, initial } = outlineWidthRange();
+    outlineResize.setAttribute('aria-valuemin', String(Math.min(outlineMinimum, max)));
+    outlineResize.setAttribute('aria-valuemax', String(max));
+    outlineResize.setAttribute('aria-valuenow', String(Math.min(outlineWidth ?? initial, max)));
+  }
+  function applyOutlineWidth(width) {
+    if (width === outlineWidth) return;
+    const update = () => {
+      outlineWidth = width;
+      if (width === null) inspector.style.removeProperty('--outline-width');
+      else inspector.style.setProperty('--outline-width', width + 'px');
+      syncOutlineWidth();
+    };
+    if (outlineResize.hidden || inspector.classList.contains('inspector-drawer')) update();
+    else viewer.reflowReader(update);
+  }
+  function resizeOutline(width) {
+    const { max } = outlineWidthRange();
+    applyOutlineWidth(Math.max(outlineMinimum, Math.min(max, Math.round(width))));
+  }
+  function saveOutlineWidth() {
+    void window.desktop.preferences('set', { outlineWidth }).catch(showActionError);
+  }
+  outlineResize.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || outlineDrag) return;
+    event.preventDefault();
+    outlineResize.focus({ preventScroll:true });
+    outlineResize.setPointerCapture(event.pointerId);
+    outlineDrag = { id:event.pointerId, x:event.clientX, startWidth:outlineWidth, panelWidth:inspector.getBoundingClientRect().width };
+  });
+  outlineResize.addEventListener('pointermove', event => {
+    if (outlineDrag?.id === event.pointerId) resizeOutline(outlineDrag.panelWidth + outlineDrag.x - event.clientX);
+  });
+  outlineResize.addEventListener('pointercancel', event => {
+    if (outlineDrag?.id !== event.pointerId) return;
+    applyOutlineWidth(outlineDrag.startWidth);
+    outlineDrag = null;
+  });
+  outlineResize.addEventListener('lostpointercapture', event => {
+    if (outlineDrag?.id !== event.pointerId) return;
+    if (outlineDrag.startWidth !== outlineWidth) saveOutlineWidth();
+    outlineDrag = null;
+  });
+  function resetOutlineWidth() {
+    applyOutlineWidth(null);
+    saveOutlineWidth();
+  }
+  outlineResize.addEventListener('dblclick', resetOutlineWidth);
+  outlineResize.addEventListener('keydown', event => {
+    if (!['ArrowLeft','ArrowRight','Home'].includes(event.key)) return;
+    event.preventDefault();
+    if (event.key === 'Home') resetOutlineWidth();
+    else {
+      resizeOutline(Number(outlineResize.getAttribute('aria-valuenow')) + (event.key === 'ArrowLeft' ? 16 : -16));
+      saveOutlineWidth();
+    }
+  });
   let headings = [], currentHeading, outlineFrame;
   function followHeading() {
     outlineFrame = null;
@@ -1048,6 +1119,7 @@
   for (const id of ['status','file-status']) observer.observe(document.getElementById(id),{ childList:true,subtree:true });
   Promise.all([window.desktop.appInfo(),window.desktop.preferences('get')]).then(([info,prefs]) => {
     document.getElementById('app-version').textContent = `${info.productName} · ${info.version} · ${info.channel.toUpperCase()}`; setAppearance(prefs.appearance);
+    applyOutlineWidth(prefs.outlineWidth);
     document.getElementById('live-preview').checked=prefs.livePreview;
     document.getElementById('scroll-sync').checked=prefs.scrollSync;
     api().configurePreview(prefs);

@@ -28,6 +28,7 @@ const { resolveLink, resolveDocumentLink, findSummary } = require('./local-navig
 const { pdfOptions } = require('./pdf-options.cjs');
 const EXPORT_DEFAULTS = Object.freeze({ format: 'pdf', paper: 'A4', orientation: 'portrait', margin: 12, pngScale: 1 });
 const validSourceFontSize = value => Number.isInteger(value) && value >= 11 && value <= 24;
+const validOutlineWidth = value => value === null || Number.isInteger(value) && value >= 180 && value <= 520;
 function validExportDefaults(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 5
     || !['pdf', 'docx', 'html', 'png'].includes(value.format) || ![1, 2].includes(value.pngScale)) return false;
@@ -783,10 +784,11 @@ if(ownsInstance)app.whenReady().then(async () => {
     assertSender(event);
     if (operation === 'set') {
       if (!payload || typeof payload !== 'object' || Array.isArray(payload) || !Object.keys(payload).length
-        || Object.keys(payload).some(key => !['appearance','livePreview','scrollSync','readingFont','annotations','exportDefaults','sourceFontSize','sourceLineNumbers'].includes(key))
+        || Object.keys(payload).some(key => !['appearance','livePreview','scrollSync','readingFont','annotations','exportDefaults','sourceFontSize','sourceLineNumbers','outlineWidth'].includes(key))
         || (Object.hasOwn(payload,'appearance') && !['light','dark','system'].includes(payload.appearance))
         || ['livePreview','scrollSync','sourceLineNumbers'].some(key => Object.hasOwn(payload,key) && typeof payload[key] !== 'boolean')
         || (Object.hasOwn(payload,'sourceFontSize') && !validSourceFontSize(payload.sourceFontSize))
+        || (Object.hasOwn(payload,'outlineWidth') && !validOutlineWidth(payload.outlineWidth))
         || (Object.hasOwn(payload,'readingFont')&&!validReadingFont(payload.readingFont))
         || (Object.hasOwn(payload,'annotations')&&!validAnnotationPreferences(payload.annotations))
         || (Object.hasOwn(payload,'exportDefaults')&&!validExportDefaults(payload.exportDefaults))) throw Error('Invalid shell preferences');
@@ -798,6 +800,7 @@ if(ownsInstance)app.whenReady().then(async () => {
       scrollSync: typeof stored?.scrollSync === 'boolean' ? stored.scrollSync : true,
       sourceFontSize: validSourceFontSize(stored?.sourceFontSize) ? stored.sourceFontSize : 13,
       sourceLineNumbers: stored?.sourceLineNumbers !== false,
+      outlineWidth: validOutlineWidth(stored?.outlineWidth) ? stored.outlineWidth : null,
       readingFont:validReadingFont(stored?.readingFont)?stored.readingFont:{...readingFontDefaults},readingFontDefaults:{...readingFontDefaults},
       annotations: validAnnotationPreferences(stored?.annotations) ? { ...ANNOTATION_DEFAULTS, ...stored.annotations } : ANNOTATION_DEFAULTS,
       exportDefaults: validExportDefaults(stored?.exportDefaults) ? stored.exportDefaults : EXPORT_DEFAULTS };

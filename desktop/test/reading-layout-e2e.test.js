@@ -38,10 +38,16 @@ test('reading layout, content zoom and native fullscreen preserve document state
   const chooseOpen = async selected => app.evaluate(({ dialog }, selected) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] });
   }, selected);
+  const widthControl = () => page.getByRole('button', { name:'页面宽度', exact:true });
   const layout = async name => {
-    await page.click('#reading-open');
+    await widthControl().click();
     await page.click(`[data-reading-layout="${name}"]`);
   };
+  const resize = (width, minimum) => app.evaluate(({ BrowserWindow }, { width, minimum }) => {
+    const main = BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith('/index.html'));
+    main.setMinimumSize(minimum, 640);
+    main.setContentSize(width, 760);
+  }, { width, minimum });
   const mode = name => page.click(`[data-shell-mode="${name}"]`);
   const zoom = percent => page.waitForFunction(percent => document.getElementById('reading-open').textContent === `${percent}%`, percent);
   const top = () => page.locator('#reader').evaluate(node => node.scrollTop);
@@ -75,6 +81,13 @@ test('reading layout, content zoom and native fullscreen preserve document state
       await page.locator('#desktop-toolbar [data-shell-action="focus"]').click();
       assert.equal(await page.isVisible('#status-bar'), false);
       assert.equal(await page.isVisible('#app-header'), false);
+      await widthControl().press('Enter');
+      assert.equal(await page.locator('[data-reading-layout="normal"]').getAttribute('aria-checked'), 'true');
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('Enter');
+      assert.equal(await page.locator('#markdown-page').evaluate(node => getComputedStyle(node).maxWidth), '100%');
+      assert.equal(await widthControl().evaluate(node => document.activeElement === node), true);
+      await layout('normal');
       await page.keyboard.press('Escape');
       const standard = await width();
       await layout('fullscreen');
@@ -107,6 +120,7 @@ test('reading layout, content zoom and native fullscreen preserve document state
       const position = await top();
       await mode('source');
       assert.equal(await page.locator('#reading-open').isDisabled(), true);
+      assert.equal(await widthControl().isDisabled(), true);
       await chooseOpen(second);
       await openFile(page);
       await ready();
@@ -139,11 +153,6 @@ test('reading layout, content zoom and native fullscreen preserve document state
       assert.equal(await page.locator('#desktop-app').getAttribute('data-mode'), 'split');
       await zoom(90);
       assert.equal(await page.locator('#markdown-page').evaluate(node => getComputedStyle(node).maxWidth), '100%');
-      const resize = (width, minimum) => app.evaluate(({ BrowserWindow }, { width, minimum }) => {
-        const main = BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith('/index.html'));
-        main.setMinimumSize(minimum, 640);
-        main.setContentSize(width, 760);
-      }, { width, minimum });
       await resize(600, 560);
       await page.waitForFunction(() => document.getElementById('desktop-app').dataset.mode === 'source');
       await resize(1120, 960);
@@ -185,6 +194,58 @@ test('reading layout, content zoom and native fullscreen preserve document state
       assert.deepEqual(fromSource, ordinary);
       assert.equal(await fs.readFile(first, 'utf8'), long);
       assert.deepEqual(errors, []);
+    });
+
+    await t.test('the outline resizes in docked and drawer modes and remembers its width', async () => {
+      const handle = () => page.getByRole('separator', { name:'调整本文目录宽度' });
+      const outlineWidth = px => page.waitForFunction(px => {
+        const outline = document.getElementById('inspector');
+        return !outline.hidden && Math.abs(outline.getBoundingClientRect().width - px) <= 1
+          && document.getElementById('outline-resize').getAttribute('aria-valuenow') === String(px);
+      }, px);
+      const savedWidth = value => page.waitForFunction(async value =>
+        (await window.desktop.preferences('get')).outlineWidth === value, value);
+      const drag = async pixels => {
+        const bounds = await handle().boundingBox();
+        const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x - pixels, y, { steps:5 });
+        await page.mouse.up();
+      };
+      await resize(1320, 560);
+      await mode('reading');
+      await page.keyboard.press('ControlOrMeta+0');
+      await layout('fullscreen');
+      await outlineWidth(217);
+      await page.locator('#reader').evaluate(node => { node.scrollTop = 1250; });
+      const line = await sourceLine();
+      await drag(150);
+      await outlineWidth(367);
+      await savedWidth(367);
+      assert.ok(Math.abs(await sourceLine() - line) < 1);
+      await handle().press('ArrowRight');
+      await outlineWidth(351);
+      await savedWidth(351);
+      await resize(960, 560);
+      await page.locator('#inspector').waitFor({ state:'hidden' });
+      await page.locator('#desktop-toolbar [data-shell-action="outline"]').click();
+      await page.locator('#inspector.inspector-drawer').waitFor();
+      await outlineWidth(351);
+      await drag(40);
+      await outlineWidth(391);
+      await savedWidth(391);
+      await page.locator('#outline-list button').nth(2).click();
+      await page.locator('#inspector').waitFor({ state:'hidden' });
+
+      await app.close();
+      await launch();
+      await ready();
+      await resize(1320, 560);
+      await outlineWidth(391);
+      await handle().press('Home');
+      await outlineWidth(217);
+      await savedWidth(null);
     });
   } finally {
     if (app) await app.close();
